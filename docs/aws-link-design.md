@@ -1,8 +1,8 @@
 # AWS link design
 
 How the Android app and the thermostats exchange settings and status through AWS IoT
-Core. This is a design only: nothing here is built or deployed, and nothing has been
-tested on real hardware.
+Core. Nothing has been deployed or tested on real hardware. The AWS part is written in
+[`infra/`](../infra/README.md), which lists the exact notification messages.
 
 ## Summary
 
@@ -197,8 +197,8 @@ same shadow would cause false conflicts.
   would not be told about a deletion.
 
 The thermostat checks every field before using a document. Temperatures must be between
-5 and 30 °C. If anything is invalid it keeps its current settings and sets `error` in its
-status. There is one exception: `"mode": "off"` is obeyed even if the rest of the document
+5 and 30 °C. If anything is invalid it keeps its current settings and adds `settings` to
+`error` in its status. There is one exception: `"mode": "off"` is obeyed even if the rest of the document
 is invalid.
 
 ### Confirming a change
@@ -231,6 +231,9 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
 - `source` is `schedule`, `override`, `away`, `fallback`, `off`, `waiting` (no settings yet) or `fault`.
 - `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
   so the app must not claim that the boiler is on.
+- `error` is a list of codes separated by commas, or empty. `sensor` means the temperature
+  sensor has failed, and both phones are told. `settings` means the settings from AWS were
+  invalid, and shows in the app only.
 - `cold` is 0 normally. It counts the cold warnings that are due, and is explained under
   [Cold warnings](#cold-warnings).
 - Status is sent every 5 minutes, and straight away when `target`, `source`, `calling`,
@@ -514,8 +517,9 @@ screen is always the reference.
 - Permission on each phone: Android 13 and later [ask before showing
   notifications][notif-permission].
 - A list of the two phones. Each app registers its Firebase Installation ID in a shadow
-  named `phones`, on a third "thing" named `household`. Removing a person's login also
-  means removing their phone from this list.
+  named `phones`, on a third "thing" named `household`, along with the person's Cognito
+  identity ID: `reported.phones.{installation ID}` is `{"identityId": "..."}`. The script
+  that removes a person's login uses it to remove their phones too.
 
 The floor, temperature and end time in each message pass through Google.
 
@@ -540,6 +544,8 @@ its own Android notification category, so that it can have a different sound.
 - **Clearing:** `cold` returns to 0 at 10.5 °C or when the heating is switched on, and the
   function clears the warning on both phones. The half-degree gap stops repeated warnings when
   the temperature hovers around 10 °C.
+- **If a warning is missed:** the function records the last count it sent, so its hourly
+  check can send it again.
 - **Each floor** is separate.
 
 This is a warning, not protection. It won't arrive if AWS or Google has a fault, or if a phone
@@ -557,7 +563,8 @@ what the fault means at the time:
 | Thermostat offline for 6 hours | "Downstairs has been offline since 14:20. It may still be heating to its saved schedule, but changes won't reach it." | "Downstairs has been offline since 14:20, so it can't warn you if it gets cold." |
 
 - **Failed sensor:** the thermostat is still online, so the rule passes a change in its
-  `error` to the function straight away.
+  `error` to the function straight away. Only the `sensor` code sends a message. `source`
+  can't be used for this, because it stays `off` while the heating is off.
 - **Offline:** AWS can't tell whether the cause is power, Wi-Fi, the internet or the
   thermostat itself. A second trigger runs the function every hour to check when each
   thermostat was last seen.
@@ -620,7 +627,7 @@ calling for heat, it can't send "off".
 
 The author of [drayton_controller][tul] reports that their SCR switches off when messages
 stop, but gives no time, and Drayton's guide doesn't mention it. **Measure this on
-Andy's own receivers before the system runs unattended.** The README in the [radio test pull request][fw]
+Andy's own receivers before the system runs unattended.** The [firmware README][fw]
 describes a test. A simpler one needs no new parts: with the heating on, take the
 batteries out of the existing thermostat and time how long the receiver stays on. If the
 SCR doesn't switch off by itself, the design needs an independent
@@ -657,8 +664,7 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
 - AWS says signed-in Cognito users need [two permissions][cognito-iot]: an IAM policy on
   the identity pool's role, and an IoT policy attached to each user's identity. Its
   [authorization table][iot-auth] lists only the IAM policy for plain HTTPS calls. Set up
-  both. The IoT policy is attached by a script that Andy runs once per person, after
-  their first sign-in, so the app never has permission to grant access.
+  both. The script that creates each person's login also attaches the IoT policy, so the app never has permission to grant access.
 - People stay signed in for 30 days by default. [Cognito allows][refresh] up to 10 years.
   Suggested setting: 1 year.
 
@@ -747,7 +753,7 @@ history beyond 48 hours.
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
-[fw]: https://github.com/andymantell/drayton-thermostat-esp32/pull/1
+[fw]: ../firmware/README.md
 [protocols]: https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html
 [thing-policy]: https://docs.aws.amazon.com/iot/latest/developerguide/thing-policy-variables.html
 [nvs]: https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/storage/nvs_encryption.html
