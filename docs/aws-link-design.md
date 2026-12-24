@@ -16,6 +16,10 @@ tested on real hardware.
   documents that stay available while the thermostat is offline.
 - The app can graph the last 48 hours of temperature and humidity for each floor. The
   thermostat records them and uploads them as a third shadow, so no database is needed.
+- One master switch stops both thermostats from ever calling for heat, and they carry on as
+  temperature monitors.
+- Both phones are notified of an override, with a button to go back to the schedule. This
+  uses Google's free push service.
 - Estimated AWS cost is about $0.21 a month for two thermostats.
 
 ```mermaid
@@ -36,6 +40,10 @@ Agreed by Andy on 24 December 2026:
 - All the parts are bought in one go. See [Hardware](#hardware).
 - Temperatures can be changed on the thermostat as well as in the app. Turning one up on
   the thermostat lasts until the scheduled bedtime change.
+- One master switch turns the heating off on both floors, for the summer. After that it
+  never comes on, and the system only monitors temperature.
+- When a temperature is overridden, both phones get a notification with a button to go back
+  to the schedule.
 - Andy's existing AWS account, in the London region (`eu-west-2`).
 
 Still to settle:
@@ -43,15 +51,19 @@ Still to settle:
 - **What the SCR does when messages stop.** This needs a test on the real receivers, and
   the result can change the design. See
   [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
+- **Should the master switch make an exception for frost?** As designed it does not, so a
+  house left switched off in freezing weather gets no heat from this system. The
+  alternative is to heat at a very low temperature, such as 5 °C, even when switched off.
 
-Defaults chosen for changes made on the thermostat, which Andy can alter:
+Defaults chosen for details Andy hasn't specified:
 
 | Situation | Default |
 |---|---|
 | Turned **down** rather than up | Same rule: it lasts until bedtime. |
 | Changed **after bedtime** | Lasts until the next scheduled change, normally the morning, so it doesn't run through the next day. |
 | App and thermostat both make a change | The most recent one wins, even if the thermostat was offline. |
-| Mode is `off` | The thermostat shows "Off" and its temperature buttons do nothing. |
+| Master switch is off | The thermostat shows "Heating off" and its temperature buttons do nothing. Only the app can switch the heating back on. |
+| Who is notified of an override | Both phones, including the one that set it. |
 | Bedtime is moved while an override is running | The override keeps its original end time. |
 
 ## Hardware
@@ -148,7 +160,7 @@ same shadow would cause false conflicts.
 | Field | Meaning |
 |---|---|
 | `schema` | Format number. A thermostat rejects a number it doesn't know. |
-| `mode` | `auto` follows the schedule. `off` only protects against frost, at 7 °C. |
+| `mode` | `auto` follows the schedule. `off` never calls for heat. See [Master switch](#master-switch). |
 | `fallback` | Temperature to hold when the time is unknown. |
 | `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. `"bed"` marks a bedtime change, and a week needs at least one. |
 | `override` | Hold `target` until `until`. `setAt` is when it was requested. `by` is `app` or `device`, so that the app can show where it was set. |
@@ -168,7 +180,8 @@ same shadow would cause false conflicts.
 
 The thermostat checks every field before using a document. Temperatures must be between
 5 and 30 °C. If anything is invalid it keeps its current settings and sets `error` in its
-status.
+status. There is one exception: `"mode": "off"` is obeyed even if the rest of the document
+is invalid.
 
 ### Confirming a change
 
@@ -196,7 +209,7 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
 ```
 
 - `humidity` is a whole percentage.
-- `source` is `schedule`, `override`, `fallback`, `off` or `fault`.
+- `source` is `schedule`, `override`, `fallback`, `off`, `waiting` (no settings yet) or `fault`.
 - `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
   so the app must not claim that the boiler is on.
 - Status is sent every 5 minutes, and straight away when `target`, `source`, `calling` or
@@ -323,6 +336,103 @@ schedule resumes.
 replaces the fallback temperature for up to 12 hours. When the clock is set, it becomes a
 normal override, dated from when the button was pressed. A restart before then loses it.
 
+## Master switch
+
+The app has one switch for the whole house. Switching it off sets `mode` to `off` for both
+thermostats and cancels any override. From then on neither thermostat calls for heat:
+
+| Situation | Why it stays off |
+|---|---|
+| Time unknown | Mode is checked before anything else, so the 16 °C fallback isn't used. |
+| Restart or power cut, with or without internet | The mode is saved in flash and loaded before the first decision. |
+| Someone uses the thermostat's screen | The temperature buttons do nothing. |
+| An override arrives late, for example from a phone that was offline | It is ignored. |
+| Freezing weather | There is no frost exception. This is an open question under [Decisions](#decisions). |
+| New, replaced or wiped thermostat with no saved settings | It never heats until it has received its settings from AWS. |
+| An app with old information saves a schedule | Only the master switch writes `mode`, so a schedule change can't turn the heating back on. |
+
+While off, each thermostat keeps repeating "off" to its SCR. Readings, history and sensor
+faults carry on. The app hides the temperature controls and the grey future line, and the
+weekly schedule is kept. Switching back on sets `mode` to `auto`, clears any old override
+and resumes the schedule.
+
+**If a thermostat is offline when it is switched off,** it can't know, and it may keep
+heating to its saved schedule until it reconnects. It then switches off straight away. The
+app keeps the two floors separate, using each thermostat's own `reported` mode:
+
+- "Heating off" appears only when both thermostats have confirmed.
+- Until then it shows, for example, "Upstairs off. Downstairs not confirmed, last seen
+  14:20. It may still heat."
+- If only one of the app's two writes reaches AWS, it keeps retrying the other.
+
+To be certain while a thermostat is offline, switch the heating off at the boiler.
+
+**What this can't control:** the override button on the SCR itself, an old Drayton
+thermostat that is still paired and has batteries, and the boiler's own controls.
+
+## Override notifications
+
+When an override takes effect, both phones show a notification, such as "Upstairs: 21 °C
+until 22:30. Set on the thermostat." It has a **Back to schedule** button. There is
+one notification per floor, and a further change updates it without another sound.
+
+```mermaid
+flowchart LR
+    t[Thermostat reports<br/>its override] --> s[(settings shadow)]
+    s --> rule[AWS IoT rule] --> fn[Lambda function] --> fcm[Firebase Cloud<br/>Messaging] --> p[Both phones]
+    p -- Back to schedule --> s
+```
+
+**Reaching a closed app:** Android apps can't hold their own connection open when closed,
+so this uses Google's push service, Firebase Cloud Messaging (FCM).
+
+1. The thermostat writes its override to `reported`, whether it was set on its screen or in
+   the app. Both cases take the same route from here.
+2. An AWS IoT rule passes the change to a small Lambda function.
+3. The function sends a high-priority message to each phone. FCM [tries to deliver
+   these immediately][fcm-priority], even if the phone is asleep.
+4. The app builds the notification itself, because it needs the button and the end time.
+
+Using `reported` means a notification describes what the thermostat is really doing. If
+the thermostat is offline, the notification comes when it reconnects, or not at all if the
+override has already ended.
+
+**The button:** it works without opening the app. The app cancels the override in the
+`settings` shadow, exactly as its own screen does, and the thermostat picks that up in the
+usual way. If the phone has no signal, the app retries when it does. The notification
+shows "Going back to schedule" until the thermostat confirms. If someone has set a newer
+override since, the app shows that one instead of cancelling it.
+
+**When it clears:**
+
+| Event | How it clears |
+|---|---|
+| The override reaches its end time | The phone [removes it by itself][notif-timeout] at that time, so no message is needed. |
+| Cancelled in either app, by the button or on the thermostat | The thermostat reports the cancellation, and the function tells both phones to clear it. This message has normal priority, so a sleeping phone may clear it late. |
+| Master switch turned off | The same, because this cancels the override. |
+| Swiped away | It is removed from that phone only. The override carries on. |
+
+Messages can arrive twice or out of order, so each carries `setAt` and the app ignores any
+older than the last one it saw. Android can still delay or drop a message, so the app's own
+screen is always the reference.
+
+**Setup it needs:**
+
+- A free Firebase project, which needs a Google account but [no payment card][firebase-price].
+- A Google service key, so that the function can send messages. It is kept encrypted in AWS
+  Systems Manager Parameter Store and never in this repository.
+- Permission on each phone: Android 13 and later [ask before showing
+  notifications][notif-permission].
+- A list of the two phones. Each app registers its Firebase Installation ID in a shadow
+  named `phones`, on a third "thing" named `household`. Removing a person's login also
+  means removing their phone from this list.
+
+The floor, temperature and end time in each message pass through Google.
+
+Amazon SNS can also send to FCM, but [its setup][sns-token] uses FCM device tokens. Google
+has [deprecated the token functions][fcm-fid] in favour of installation IDs, so the function calls FCM
+directly.
+
 ## Screen
 
 - The screen turns off after 30 seconds without a touch. Heating, the radio and the AWS
@@ -341,22 +451,23 @@ off. This has not been tried on the hardware. A dark screen should also put less
 The latest valid settings are saved in flash whenever they change. The thermostat works
 down this list and uses the first line that applies:
 
-1. No valid temperature reading: stop calling for heat and show a fault.
-2. Mode is `off`: protect against frost only.
-3. Time unknown, or no saved settings: hold the fallback temperature, or one just set on
-   the screen.
-4. An override is active: hold its target.
-5. Otherwise: follow the schedule.
+1. Mode is `off`: never call for heat.
+2. No saved settings: don't call for heat, and show that it is waiting for settings.
+3. No valid temperature reading: stop calling for heat and show a fault.
+4. Time unknown: hold the fallback temperature, or one just set on the screen.
+5. An override is active: hold its target.
+6. Otherwise: follow the schedule.
 
 | Situation | What happens |
 |---|---|
+| Master switch is off | No heat in any of the situations below. |
 | Internet or AWS down | Heating carries on from the saved schedule, including any override already received. App changes wait in the shadow. |
 | Wi-Fi down | The same. The thermostat keeps retrying, with increasing gaps between attempts. |
 | Restart without losing power | Saved settings load. The ESP32-S3's internal clock [survives any reset except a power-on reset][time], so the schedule resumes at once. |
 | Power cut, internet back afterwards | The fallback temperature is held until the time arrives from the internet, then the schedule resumes. |
 | Power cut, internet still down | The fallback temperature is held until the internet returns. |
-| First start, never configured | The fallback temperature is held at a built-in 16 °C. |
-| Temperature sensor fails | No heat, with a fault on the screen and in the app. There is no frost protection until it is fixed. |
+| First start, or saved settings lost | No heat until settings arrive from AWS. Holding 16 °C here could turn the heating on in summer. |
+| Temperature sensor fails | No heat, with a fault on the screen and in the app, until it is fixed. |
 
 **The clock:** the CoreS3 SE has a clock chip (BM8563), but its [documentation][cores3se]
 shows no battery and doesn't say whether the chip has backup power. Assume that it
@@ -402,9 +513,9 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
   the other.
 - A Cognito identity pool swaps that sign-in for temporary AWS credentials. Guest access
   is off.
-- Those credentials can read all six named shadows (three per thermostat) but update only
-  the two `settings` shadows. They cannot
-  delete shadows, manage certificates or reach anything else in the account.
+- Those credentials can read all six thermostat shadows (three each) but update only the two
+  `settings` shadows. They can also read and update the `phones` list. They cannot delete
+  shadows, manage certificates or reach anything else in the account.
 - AWS says signed-in Cognito users need [two permissions][cognito-iot]: an IAM policy on
   the identity pool's role, and an IoT policy attached to each user's identity. Its
   [authorization table][iot-auth] lists only the IAM policy for plain HTTPS calls. Set up
@@ -420,8 +531,8 @@ over WebSockets in the app, which can be added later without changing the format
 
 ### Secrets
 
-This repository is public. Certificates, private keys and Wi-Fi details must never be
-committed. The setup script should write them only to a folder listed in `.gitignore`.
+This repository is public. Certificates, private keys, the Google service key and
+Wi-Fi details must never be committed. The setup script should write them only to a folder listed in `.gitignore`.
 
 ## Cost
 
@@ -433,6 +544,7 @@ ignoring any free tier:
 | Connection | 86,400 minutes | $0.096 | $0.01 |
 | Messages | about 86,000 | $1.20 | $0.10 |
 | Shadow operations | about 68,000 | $1.50 | $0.10 |
+| Notifications | a few hundred | [FCM][firebase-price] and [stored key][ssm-price] free; IoT rule and Lambda $0.18 and $0.20 | under $0.01 |
 | Cognito | 2 users | [free up to 10,000 users][cognito-price] | $0.00 |
 | **Total** | | | **about $0.21** |
 
@@ -453,7 +565,7 @@ Suggested layout, each part in its own pull request:
 | Folder | Contents |
 |---|---|
 | `firmware/` | Thermostat firmware, growing from the radio test |
-| `infra/` | AWS CDK: things, policies, Cognito pools, app role, billing alert |
+| `infra/` | AWS CDK: things, policies, Cognito pools, app role, notification rule and function, billing alert |
 | `android/` | Android app |
 
 Suggested order:
@@ -484,6 +596,13 @@ history beyond 48 hours.
 [stack]: https://docs.m5stack.com/en/compatible_stack?host=K128-SE
 [m5gfx]: https://github.com/m5stack/M5GFX/blob/0.3.2/src/M5GFX.cpp#L529-L553
 [iot-price]: https://aws.amazon.com/iot-core/pricing/
+[fcm-priority]: https://firebase.google.com/docs/cloud-messaging/android-message-priority
+[fcm-fid]: https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids
+[firebase-price]: https://firebase.google.com/pricing
+[ssm-price]: https://aws.amazon.com/systems-manager/pricing/
+[notif-timeout]: https://developer.android.com/reference/android/app/Notification.Builder#setTimeoutAfter(long)
+[notif-permission]: https://developer.android.com/develop/ui/views/notifications/notification-permission
+[sns-token]: https://docs.aws.amazon.com/sns/latest/dg/mobile-push-send-devicetoken.html
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
