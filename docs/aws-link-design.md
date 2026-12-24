@@ -24,20 +24,57 @@ flowchart LR
     scr --> boiler[Boiler]
 ```
 
-## Decisions needed from Andy
+## Decisions
 
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | One thermostat per floor, or one central unit with remote sensors? | One per floor. It matches today's setup, and one failure affects one floor. It needs a second CoreS3 SE. |
-| 2 | Which temperature sensor? | Open. M5Stack's CoreS3 SE page lists no temperature sensor. An I2C sensor cannot share Port A with the radios as the test firmware wires them, so it needs other pins, such as those on the M5-Bus connector. |
-| 3 | What temperature should a thermostat hold when it doesn't know the time? | 16 °C. |
-| 4 | Who will use the app? | A separate login for each person, so that one can be removed without affecting the others. |
-| 5 | Is there an AWS account to use, and is London (`eu-west-2`) all right? | London. The account is needed before any deployment, not before writing the code. |
+Agreed by Andy on 24 December 2026:
 
-The rest of this document assumes the recommended answers.
+- One thermostat per floor, each with its own CoreS3 SE.
+- 16 °C is held when the time is unknown.
+- Two people use the app, on two Android phones, each with their own login.
+- Andy's existing AWS account, in the London region (`eu-west-2`).
 
-One hardware test can also change the design: **what the SCR does when messages stop**.
-See [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
+Still to settle:
+
+- **The parts for the temperature sensor.** See the recommendation in
+  [Hardware](#hardware).
+- **What the SCR does when messages stop.** This needs a test on the real receivers, and
+  the result can change the design. See
+  [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
+
+## Hardware
+
+The CoreS3 SE's [documentation][cores3se] lists no temperature sensor. Its only Grove
+socket, Port A, has two signal wires, and the radios use both: G2 to transmit and G1 to
+receive. An I2C sensor also needs two, so it can't join them on the hub.
+
+**Recommendation:** add an M5Stack [Base DIN][base-din] to each thermostat and plug an
+[ENV III][env3] sensor into its Port C.
+
+| Socket | Used for | Yellow wire | White wire |
+|---|---|---|---|
+| Port A | Both radios, through the hub, as in the radio test | G2, transmit | G1, receive |
+| Port B | Spare | G9 | G8 |
+| Port C | ENV III sensor | G17, I2C data | G18, I2C clock |
+
+- **No clash with the radios or the built-in chips.** The screen's touch panel, clock and
+  power chips share a separate I2C bus on G11 and G12. The ESP32-S3 has
+  [two I2C controllers][i2c], so the sensor gets its own.
+- **Accuracy:** the ENV III's SHT30 is typically within ±0.2 °C. Only its temperature
+  reading is needed.
+- **Placement:** use the 20 cm cable to keep the sensor away from the case, because the
+  screen and processor give off heat. Compare it with a room thermometer.
+- **Mounting:** the base comes with ears for fixing it to a wall.
+- **Battery:** the base also has a 500 mAh battery, which could keep the thermostat and
+  its clock running through a short power cut. How long it lasts is unknown.
+
+The Pi Hut [suggests this base][pihut-se] for the CoreS3 SE. M5Stack's pin table for the
+base covers the CoreS3, and the SE's own table puts the same pins in the same positions.
+The combination has not been tried, so test one before buying the second.
+
+The finished thermostat only needs the transmitter. The receiver is for the radio test
+and for reading the existing thermostats' IDs, so the second floor may not need its own.
+Without a receiver, the sensor still can't share Port A, because the transmitter occupies
+one of its two signal wires.
 
 ## Settings and status format
 
@@ -186,9 +223,9 @@ down this list and uses the first line that applies:
 
 **The clock:** the CoreS3 SE has a clock chip (BM8563), but its [documentation][cores3se]
 shows no battery and doesn't say whether the chip has backup power. Assume that it
-forgets the time in a power cut until this has been tested. The time must also be set
-before connecting to AWS, because checking AWS's certificate depends on it. A battery
-would only help in the "power cut, internet still down" row, so it can be added later.
+forgets the time in a power cut until this has been tested. The recommended base's battery
+may avoid the problem, but the behaviour above doesn't rely on it. The time must also be set
+before connecting to AWS, because checking AWS's certificate depends on it.
 
 ### If the thermostat fails while heating
 
@@ -222,7 +259,8 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
 ### App
 
 - People sign in with an Amazon Cognito user pool. Public sign-up is off, and Andy creates
-  the accounts.
+  two accounts, one per person. Both can change either floor. Removing one doesn't affect
+  the other.
 - A Cognito identity pool swaps that sign-in for temporary AWS credentials. Guest access
   is off.
 - Those credentials can only read and update the four named shadows. They cannot
@@ -230,8 +268,8 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
 - AWS says signed-in Cognito users need [two permissions][cognito-iot]: an IAM policy on
   the identity pool's role, and an IoT policy attached to each user's identity. Its
   [authorization table][iot-auth] lists only the IAM policy for plain HTTPS calls. Set up
-  both. The IoT policy is attached by a script that Andy runs after a person's first
-  sign-in, so the app never has permission to grant access.
+  both. The IoT policy is attached by a script that Andy runs once per person, after
+  their first sign-in, so the app never has permission to grant access.
 - People stay signed in for 30 days by default. [Cognito allows][refresh] up to 10 years.
   Suggested setting: 1 year.
 
@@ -254,7 +292,7 @@ ignoring any free tier:
 | Connection | 86,400 minutes | $0.096 | $0.01 |
 | Messages | about 60,000 | $1.20 | $0.07 |
 | Shadow operations | about 25,000 | $1.50 | $0.04 |
-| Cognito | a few users | [free up to 10,000 users][cognito-price] | $0.00 |
+| Cognito | 2 users | [free up to 10,000 users][cognito-price] | $0.00 |
 | **Total** | | | **about $0.12** |
 
 Usage is an estimate: about 20,000 status updates, each counted as three messages in case
@@ -292,6 +330,10 @@ temperature history.
 [errors]: https://docs.aws.amazon.com/iot/latest/developerguide/device-shadow-error-messages.html
 [time]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/system_time.html
 [cores3se]: https://docs.m5stack.com/en/core/CoreS3-SE
+[base-din]: https://docs.m5stack.com/en/base/Base_DIN
+[pihut-se]: https://thepihut.com/products/m5stack-cores3-se-iot-controller-without-battery-bottom
+[env3]: https://docs.m5stack.com/en/unit/envIII
+[i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
 [fw]: https://github.com/andymantell/drayton-thermostat-esp32/pull/1
 [protocols]: https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html
