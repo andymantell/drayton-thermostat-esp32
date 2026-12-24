@@ -6,18 +6,19 @@ import android.graphics.Canvas
 import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -103,6 +104,13 @@ class ScreensTest {
         rule.waitForIdle()
     }
 
+    /** Waits for "Thermostat is using this" to go. */
+    private fun confirmed() {
+        settle()
+        rule.mainClock.advanceTimeBy(4000)
+        rule.waitForIdle()
+    }
+
     private fun sent(floor: Floor) = runBlocking { house.settings(floor).desired }
     private fun tap(text: String) = rule.onNodeWithText(text).performClick()
     private fun tab(text: String) = rule.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
@@ -147,7 +155,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Downstairs warmer").performClick()
         rule.onNodeWithContentDescription("Downstairs warmer").performClick()
         rule.onNodeWithText("Set to 21.5°").assertExists()
-        settle()
+        confirmed()
         val override = sent(Floor.Downstairs).override
         assertEquals(215, override.target)
         assertEquals(at(THURSDAY, "22:30"), override.until)
@@ -158,6 +166,62 @@ class ScreensTest {
         tap("Back to schedule")
         settle()
         assertEquals(0L, sent(Floor.Downstairs).override.until)
+    }
+
+    /** Follows a change until well after the thermostat confirms it, checking that nothing moves. */
+    private fun staysStill(vararg expected: String, places: () -> List<SemanticsNodeInteraction>) {
+        val seen = mutableSetOf<String>()
+        val before = places().map { it.getUnclippedBoundsInRoot() }
+        repeat(20) {
+            rule.mainClock.advanceTimeBy(400)
+            millis += 400
+            ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+            rule.waitForIdle()
+            expected.filterTo(seen) { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("after ${(it + 1) * 400} ms", before, places().map { p -> p.getUnclippedBoundsInRoot() })
+        }
+        assertEquals(expected.toSet(), seen)
+    }
+
+    private fun checkNothingMoves() {
+        val home = { listOf("Upstairs graph", "Downstairs cooler", "Downstairs graph").map { rule.onNodeWithContentDescription(it) } }
+        val section = { listOf(rule.onNodeWithText("Temperature and humidity")) }
+        rule.onNodeWithContentDescription("Upstairs warmer").performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1000)
+        shoot("sending")
+        staysStill("Sent to thermostat", "Thermostat is using this", places = home)
+        play(Situation.TurnedUp)
+        tab("Downstairs")
+        rule.onNodeWithContentDescription("Downstairs warmer").performClick()
+        rule.waitForIdle()
+        staysStill("Sent to thermostat", "Thermostat is using this", places = section)
+        tab("Home")
+        tap("Away")
+        rule.waitForIdle()
+        rule.onNodeWithText("Start now").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1000)
+        shoot("away-sending")
+        staysStill("Not confirmed yet", "Both floors confirmed", places = home)
+    }
+
+    @Test
+    fun `messages from the thermostat don't move the page`() = checkNothingMoves()
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun `messages don't move the page with large text`() = checkNothingMoves()
+
+    @Test
+    fun `turning the heating off doesn't move the page when it is confirmed`() {
+        rule.runOnIdle { model.setHeating(false) }
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithText("Turning heating off").assertExists()
+        shoot("turning-off")
+        staysStill("Turning heating off", "Heating off") {
+            listOf("Upstairs graph", "Downstairs graph").map { rule.onNodeWithContentDescription(it) }
+        }
     }
 
     @Test
@@ -283,7 +347,7 @@ class ScreensTest {
             rule.onAllNodesWithText("Cancel").onLast().performClick()
         }
         tap("Start now")
-        settle()
+        confirmed()
         for (floor in Floor.entries) assertEquals(150, sent(floor).away.target)
         assertEquals(at(THURSDAY.plusDays(3), "16:00"), sent(Floor.Upstairs).away.until)
         rule.onAllNodesWithText("Until 16:00 on Sun 27 Dec").assertCountEquals(3)
@@ -345,7 +409,7 @@ class ScreensTest {
         rule.onNodeWithText("Upstairs is down to 9.6°", substring = true).assertExists()
         shoot("cold")
         play(Situation.TurnedUp)
-        rule.onNodeWithText("Changed on the thermostat").assertExists()
+        rule.onNodeWithText("Set to 22° on thermostat").assertExists()
         shoot("turned-up")
     }
 

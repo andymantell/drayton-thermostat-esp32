@@ -1,7 +1,21 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#22304A" android:pathData="M27,51L54,31L81,51z" />
-    <path android:fillColor="#9DB0E6" android:pathData="M31,51h46v11h-46z" />
-    <path android:fillColor="#C9360F" android:pathData="M31,64h46v13h-46z" />
+    <group android:translateY="1.5">
+        <path android:fillColor="#D3DDFA" android:pathData="M33,46h42v16.5h-42z" />
+        <path android:fillColor="#FFD9CB" android:pathData="M33,62.5h42v16.5h-42z" />
+        <path android:fillColor="#FFB9A5" android:pathData="M54,64.5m-17,6.5a17,8 0 1,0 34,0a17,8 0 1,0 -34,0" />
+        <path android:fillColor="#FFFFFF" android:pathData="M66.5,34V27.5h6.5V38"
+            android:strokeColor="#22304A" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:fillColor="#FFFFFF" android:pathData="M25.5,46L54,25L82.5,46z"
+            android:strokeColor="#22304A" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M54,38.5m-3.8,0a3.8,3.8 0 1,0 7.6,0a3.8,3.8 0 1,0 -7.6,0"
+            android:strokeColor="#22304A" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M33,46V79H75V46M33,62.5H75"
+            android:strokeColor="#22304A" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:fillColor="#FFFFFF" android:pathData="M49.5,50.5h9v7.5h-9zM54,50.5v7.5"
+            android:strokeColor="#22304A" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M46.2,68.2v6.6M51.4,68.2v6.6M56.6,68.2v6.6M61.8,68.2v6.6"
+            android:strokeColor="#E4351A" android:strokeWidth="3.7" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
 </vector>

@@ -1,6 +1,7 @@
 package io.github.andymantell.thermostat.ui
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -43,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.data.HouseState
 import io.github.andymantell.thermostat.model.Floor
-import io.github.andymantell.thermostat.model.Override
 import kotlinx.coroutines.delay
 
 @Composable
@@ -108,16 +109,23 @@ fun TurnOn(close: () -> Unit, yes: () -> Unit) = Ask(
 
 /** Everything that needs attention, for the whole house or for one floor. */
 @Composable
-fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? = null) {
+fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? = null) = Column(Modifier.animateContentSize()) {
     val known = views.filter { it.settings != null }
     val off = known.filter { !it.heatingOn }
     if (off.isNotEmpty()) {
         val unconfirmed = off.filter { it.offUnconfirmed }
         val cold = off.filter { !it.stale && it.temp != null && it.temp < 100 }
         val lines = buildList {
-            for (v in unconfirmed) {
+            val (gone, answering) = unconfirmed.partition { it.stale }
+            for (v in gone) {
                 val seen = v.lastSeen?.let { ", last seen ${agoText(it, house.now)}" }.orEmpty()
                 add("${v.floor.label} hasn't confirmed$seen. It may still heat.")
+            }
+            // Usually gone in a few seconds, so it is about as long as what replaces it.
+            if (answering.size > 1) {
+                add("Waiting for both floors to confirm that they are off. Until then, they may still heat.")
+            } else if (answering.size == 1) {
+                add("Waiting for ${answering[0].floor.label.lowercase()} to confirm that it is off. Until then, it may still heat.")
             }
             for (v in cold) add("${v.floor.label} is down to ${exactDegrees(v.temp!!)}. It won't warm up until you turn heating on.")
             for (v in known - off.toSet()) add("${v.floor.label} is still on. The app is trying to turn it off.")
@@ -176,7 +184,15 @@ private fun AwayBanner(model: AppViewModel, house: HouseState, views: Map<Floor,
         Column(Modifier.weight(1f)) {
             Text("Away at ${degrees(settings.target)}", color = Color.White, fontWeight = FontWeight.Bold)
             Text("Until ${whenText(settings.until, house.now)}", color = Color.White)
-            for (v in waiting) Small("${v.floor.label} hasn't confirmed yet", colour = Color.White)
+            // Always here, so that the page doesn't move when the thermostats answer.
+            OneLine(
+                when (waiting.size) {
+                    0 -> if (away.size == 1) "${away[0].floor.label} confirmed" else "Both floors confirmed"
+                    1 -> "${waiting[0].floor.label} not confirmed yet"
+                    else -> "Not confirmed yet"
+                },
+                14, colour = Color.White,
+            )
             for (v in views.values - away.toSet()) Small("${v.floor.label} isn't set to Away", colour = Color.White)
         }
         Button(
@@ -198,13 +214,10 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
                 .heightIn(min = 146.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
         ) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(name, Modifier.padding(end = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                OneLine(name, 18, Modifier.padding(end = 12.dp), weight = FontWeight.Bold)
+                Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (view.calling) Glyph(Icons.Flame, 19.dp)
-                    Text(
-                        view.activity, fontSize = 14.sp, lineHeight = 19.sp,
-                        fontWeight = if (view.calling) FontWeight.Bold else FontWeight.Medium,
-                    )
+                    OneLine(view.activity, 14, weight = if (view.calling) FontWeight.Bold else FontWeight.Medium)
                 }
             }
             // The window and radiator are on the right.
@@ -217,11 +230,11 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
             Humidity(view.humidity, onColour = true)
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Crossfade(view.headline, label = "headline") { Text(it, fontWeight = FontWeight.SemiBold) }
-                Small(view.detail)
+                Crossfade(view.headline, label = "headline") { OneLine(it, 16, weight = FontWeight.SemiBold) }
+                SyncLine(view, view.detail)
             }
             if (view.heatingOn) {
                 RoundButton(Icons.Minus, "$name cooler", enabled = view.canChange) { model.nudge(view.floor, -5) }
@@ -229,7 +242,6 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
                 RoundButton(Icons.Plus, "$name warmer", enabled = view.canChange) { model.nudge(view.floor, 5) }
             }
         }
-        Box(Modifier.padding(horizontal = 10.dp)) { SyncLine(view) }
         MiniGraph(
             view, now,
             Modifier.padding(top = 6.dp)
@@ -240,14 +252,14 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
     }
 }
 
-/** Follows a change from the phone to the thermostat. */
+/** Follows a change from the phone to the thermostat. Null when there is nothing to say. */
 @Composable
-fun SyncLine(view: FloorView) {
+private fun syncing(view: FloorView): Pair<ImageVector, String>? {
     val state = view.state
-    if (state.shadow == null) return
     var justConfirmed by remember { mutableStateOf(false) }
     var wasWaiting by remember { mutableStateOf(false) }
     LaunchedEffect(state.confirmed) {
+        if (state.shadow == null) return@LaunchedEffect
         if (!state.confirmed) {
             wasWaiting = true
         } else if (wasWaiting) {
@@ -258,20 +270,37 @@ fun SyncLine(view: FloorView) {
         }
     }
     val problem = state.status?.status?.error.orEmpty()
-    val (icon, text) = when {
+    return when {
+        state.shadow == null -> null
         state.sending.isNotEmpty() -> Icons.Wait to "Sending"
-        !state.confirmed && problem.isNotEmpty() && problem != "sensor" -> Icons.Unit to "The thermostat couldn't use these settings"
-        !state.confirmed && view.offline -> Icons.Wait to "Sent. Waiting for the thermostat to reconnect"
+        !state.confirmed && problem.isNotEmpty() && problem != "sensor" -> Icons.Unit to "Thermostat couldn't use this"
+        !state.confirmed && view.offline -> Icons.Wait to "Waiting for it to reconnect"
         !state.confirmed -> Icons.Wait to "Sent to thermostat"
         justConfirmed -> Icons.Tick to "Thermostat is using this"
-        view.override?.by == Override.DEVICE -> Icons.Unit to "Changed on the thermostat"
-        else -> return
+        else -> null
     }
-    Row(
-        Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-    ) {
-        Glyph(icon, 17.dp)
-        Small(text, colour = LocalContentColor.current)
+}
+
+/**
+ * Normally [text]. While a change is on its way to the thermostat, its progress takes the same
+ * place, so nothing else on the screen moves.
+ */
+@Composable
+fun SyncLine(view: FloorView, text: String, size: Int = 14, colour: Color = palette.soft, align: Alignment = Alignment.CenterStart) {
+    val sync = syncing(view)
+    Crossfade(sync, if (sync != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier, label = "sync") {
+        if (it == null) {
+            OneLine(text, size, colour = colour, align = align)
+        } else {
+            val ink = LocalContentColor.current
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                Arrangement.spacedBy(6.dp, if (align == Alignment.Center) Alignment.CenterHorizontally else Alignment.Start),
+                Alignment.CenterVertically,
+            ) {
+                Glyph(it.first, 16.dp, tint = ink)
+                OneLine(it.second, size, Modifier.weight(1f, fill = false), colour = ink)
+            }
+        }
     }
 }

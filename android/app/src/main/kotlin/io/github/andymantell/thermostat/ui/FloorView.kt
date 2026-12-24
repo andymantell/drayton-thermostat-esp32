@@ -55,7 +55,7 @@ class FloorView(val floor: Floor, val state: FloorState, house: HouseState) {
             Source.Fault -> "No heating"
             Source.Fallback -> "Holding ${degrees(target.temp!!)}"
             Source.Away -> "Away at ${degrees(target.temp!!)}"
-            else -> "Set to ${degrees(target.temp!!)}"
+            else -> "Set to ${degrees(target.temp!!)}" + if (override?.by == Override.DEVICE) " on thermostat" else ""
         }
 
     val detail: String
