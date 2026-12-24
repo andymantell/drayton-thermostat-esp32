@@ -20,7 +20,7 @@ tested on real hardware.
   temperature monitors.
 - Both phones are notified of an override, with a button to go back to the schedule. This
   uses Google's free push service.
-- Estimated AWS cost is about $0.21 a month for two thermostats.
+- Estimated AWS cost is about $0.22 a month for two thermostats.
 
 ```mermaid
 flowchart LR
@@ -42,6 +42,8 @@ Agreed by Andy on 24 December 2026:
   the thermostat lasts until the scheduled bedtime change.
 - One master switch turns the heating off on both floors, for the summer. After that it
   never comes on, and the system only monitors temperature.
+- There is no frost protection. Instead, if the heating is off and a room drops below
+  10 °C, both phones get a warning. For holidays, the heating stays on at a low temperature.
 - When a temperature is overridden, both phones get a notification with a button to go back
   to the schedule.
 - Andy's existing AWS account, in the London region (`eu-west-2`).
@@ -51,9 +53,6 @@ Still to settle:
 - **What the SCR does when messages stop.** This needs a test on the real receivers, and
   the result can change the design. See
   [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
-- **Should the master switch make an exception for frost?** As designed it does not, so a
-  house left switched off in freezing weather gets no heat from this system. The
-  alternative is to heat at a very low temperature, such as 5 °C, even when switched off.
 
 Defaults chosen for details Andy hasn't specified:
 
@@ -64,6 +63,9 @@ Defaults chosen for details Andy hasn't specified:
 | App and thermostat both make a change | The most recent one wins, even if the thermostat was offline. |
 | Master switch is off | The thermostat shows "Heating off" and its temperature buttons do nothing. Only the app can switch the heating back on. |
 | Who is notified of an override | Both phones, including the one that set it. |
+| Cold warning repeats | Once a day while the room stays cold. |
+| Cold warnings stop | At 10.5 °C, or when the heating is switched on. |
+| The temperature can't be checked while the heating is off | One warning: straight away for a failed sensor, or after 6 hours for an offline thermostat. |
 | One date is changed on the graph | No notification. Those are for overrides only. |
 | Bedtime is moved while an override is running | The override keeps its original end time. |
 
@@ -207,6 +209,7 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
       "source": "schedule",
       "calling": true,
       "error": "",
+      "cold": 0,
       "uptime": 86400,
       "rssi": -61,
       "fw": "0.1.0"
@@ -219,8 +222,10 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
 - `source` is `schedule`, `override`, `fallback`, `off`, `waiting` (no settings yet) or `fault`.
 - `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
   so the app must not claim that the boiler is on.
-- Status is sent every 5 minutes, and straight away when `target`, `source`, `calling` or
-  `error` changes.
+- `cold` is 0 normally. It counts the cold warnings that are due, and is explained under
+  [Cold warnings](#cold-warnings).
+- Status is sent every 5 minutes, and straight away when `target`, `source`, `calling`,
+  `error` or `cold` changes.
 - "Last seen" comes from the timestamp that AWS puts on `uptime`, so it doesn't rely on
   the thermostat's clock. The app shows the thermostat as offline after 15 minutes.
 
@@ -394,7 +399,7 @@ thermostats and cancels any override. From then on neither thermostat calls for 
 | Restart or power cut, with or without internet | The mode is saved in flash and loaded before the first decision. |
 | Someone uses the thermostat's screen | The temperature buttons do nothing. |
 | An override arrives late, for example from a phone that was offline | It is ignored. |
-| Freezing weather | There is no frost exception. This is an open question under [Decisions](#decisions). |
+| The room gets very cold | There is no frost protection, only a [cold warning](#cold-warnings) on both phones. |
 | New, replaced or wiped thermostat with no saved settings | It never heats until it has received its settings from AWS. |
 | An app with old information saves a schedule | Only the master switch writes `mode`, so a schedule change can't turn the heating back on. |
 
@@ -479,6 +484,40 @@ The floor, temperature and end time in each message pass through Google.
 Amazon SNS can also send to FCM, but [its setup][sns-token] uses FCM device tokens. Google
 has [deprecated the token functions][fcm-fid] in favour of installation IDs, so the function calls FCM
 directly.
+
+## Cold warnings
+
+With the heating switched off, both phones get a warning if a room drops below 10 °C, such as
+"Downstairs is 9.8 °C and the heating is off." Tapping it opens the app, where the heating can
+be switched on. Nothing heats automatically.
+
+It uses the same route as the override notifications: IoT rule, Lambda function, FCM. It has
+its own Android notification category, so that it can have a different sound.
+
+- **When it is sent:** the thermostat decides. After 10 minutes below 10 °C with its mode
+  `off`, it sets `cold` to 1. The rule passes any change in `cold` to the function.
+- **Repeats:** while the room stays cold, the thermostat adds 1 every 24 hours, and each
+  change sends the warning again. Swiping it away therefore hides it until the next day. The
+  count is saved in flash, so a restart doesn't send an extra warning.
+- **Clearing:** `cold` returns to 0 at 10.5 °C or when the heating is switched on, and the
+  function clears the warning on both phones. The half-degree gap stops repeated warnings when
+  the temperature hovers around 10 °C.
+- **Each floor** is separate.
+
+**When the thermostat can't warn anyone:**
+
+| Problem | What happens while the heating is off |
+|---|---|
+| Sensor failed | The thermostat is still online, so its `error` goes to the function by the same route. Phones show "Downstairs can't read the temperature, so it can't warn you if it gets cold." |
+| Thermostat offline: no power, Wi-Fi, internet, or it has failed | AWS can't tell the reason. A second trigger runs the function every hour to check when each thermostat was last seen. After 6 hours, phones show "Downstairs has been offline since 14:20, so it can't warn you if it gets cold." |
+| Thermostat never received the switch-off | It isn't in `off` mode, so it doesn't send cold warnings. The hourly check looks at the setting the app asked for, so the offline warning still works. |
+
+Each of these is sent once, and clears when the sensor or connection recovers. The function
+records what it has sent in a shadow named `alerts` on the `household` thing. When a
+thermostat reconnects to a cold room, the cold warning follows straight away.
+
+This is a warning, not protection. It won't arrive if AWS or Google has a fault, or if a phone
+is off, has no signal or blocks the app's notifications.
 
 ## Screen
 
@@ -591,9 +630,9 @@ ignoring any free tier:
 | Connection | 86,400 minutes | $0.096 | $0.01 |
 | Messages | about 86,000 | $1.20 | $0.10 |
 | Shadow operations | about 68,000 | $1.50 | $0.10 |
-| Notifications | a few hundred | [FCM][firebase-price] and [stored key][ssm-price] free; IoT rule and Lambda $0.18 and $0.20 | under $0.01 |
+| Notifications | see below | [FCM][firebase-price], [stored key][ssm-price] and [hourly timer][eb-price] free; IoT rule $0.18, Lambda $0.20 | $0.01 |
 | Cognito | 2 users | [free up to 10,000 users][cognito-price] | $0.00 |
-| **Total** | | | **about $0.21** |
+| **Total** | | | **about $0.22** |
 
 Usage is an estimate:
 
@@ -601,6 +640,8 @@ Usage is an estimate:
 - **History:** 8,640 uploads, each counted as four shadow operations because AWS
   [bills shadows per 1 KB][iot-price]. This adds about $0.09 a month, including the app's reads.
 - **App:** 5,000 operations for settings and status, and 8,000 for history.
+- **Notifications:** a rule check on each of the 20,000 status updates, and an hourly check
+  that reads about four shadows each time.
 
 Each update is counted as three messages, in case AWS bills its replies. A billing alert at
 a few dollars would catch a fault such as a reconnection loop.
@@ -612,7 +653,7 @@ Suggested layout, each part in its own pull request:
 | Folder | Contents |
 |---|---|
 | `firmware/` | Thermostat firmware, growing from the radio test |
-| `infra/` | AWS CDK: things, policies, Cognito pools, app role, notification rule and function, billing alert |
+| `infra/` | AWS CDK: things, policies, Cognito pools, app role, notification rules, function and hourly timer, billing alert |
 | `android/` | Android app |
 
 Suggested order:
@@ -650,6 +691,7 @@ history beyond 48 hours.
 [notif-timeout]: https://developer.android.com/reference/android/app/Notification.Builder#setTimeoutAfter(long)
 [notif-permission]: https://developer.android.com/develop/ui/views/notifications/notification-permission
 [sns-token]: https://docs.aws.amazon.com/sns/latest/dg/mobile-push-send-devicetoken.html
+[eb-price]: https://aws.amazon.com/eventbridge/pricing/
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
