@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +39,7 @@ fun HouseSettingsScreen(model: AppViewModel, house: HouseState, views: Map<Floor
     val canNotify = remember(house) { NotificationManagerCompat.from(context).areNotificationsEnabled() }
 
     Header("Settings")
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Section("Whole house", Modifier.padding(top = 4.dp, bottom = 4.dp))
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp)
@@ -57,14 +56,14 @@ fun HouseSettingsScreen(model: AppViewModel, house: HouseState, views: Map<Floor
                     },
                 )
             }
-            Switch(on, null, enabled = known && !house.phoneOffline)
+            Switch(on, null, Modifier.padding(start = 16.dp), enabled = known && !house.phoneOffline)
         }
         Line()
 
         Section("Notifications")
         Link(
-            if (canNotify) "On" else "Blocked",
-            if (canNotify) "Choose which ones make a sound" else "Tap to allow them in Android's settings",
+            "Phone notifications",
+            if (canNotify) "On. Choose which ones make a sound" else "Blocked. Tap to allow them in Android's settings",
         ) {
             context.startActivity(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
@@ -110,7 +109,7 @@ private fun Link(title: String, detail: String, onClick: () -> Unit) {
 @Composable
 fun DemoScreen(model: AppViewModel, house: HouseState) {
     Header("Demo", onBack = { model.go(Screen.House) })
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Small("The two thermostats here are simulated on this phone. Nothing you do affects your real heating.")
         Section("Clock")
         Text("${dayName(ukDate(house.now).dayIndex)} ${clockTime(house.now)}")

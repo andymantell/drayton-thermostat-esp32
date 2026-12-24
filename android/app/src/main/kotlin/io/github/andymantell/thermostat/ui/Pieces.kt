@@ -1,9 +1,23 @@
 package io.github.andymantell.thermostat.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -38,12 +53,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,6 +75,9 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +92,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun Header(title: String, onBack: (() -> Unit)? = null, end: @Composable RowScope.() -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = if (onBack == null) 16.dp else 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     if (onBack != null) {
@@ -89,6 +116,18 @@ fun Section(title: String, modifier: Modifier = Modifier.padding(top = 28.dp, bo
 @Composable
 fun Small(text: String, modifier: Modifier = Modifier, colour: Color = palette.soft) =
     Text(text, modifier, colour, fontSize = 14.sp, lineHeight = 19.sp)
+
+/** One line that is always the same height, for words that change while the page is being used. */
+@Composable
+fun OneLine(
+    text: String, size: Int, modifier: Modifier = Modifier, colour: Color = LocalContentColor.current,
+    weight: FontWeight = FontWeight.Normal, align: Alignment = Alignment.CenterStart,
+) = Box(modifier.height(with(LocalDensity.current) { (size * 1.36f).sp.toDp() }), align) {
+    Text(
+        text, color = colour, maxLines = 1, softWrap = false, fontWeight = weight,
+        lineHeight = 1.3.em, autoSize = TextAutoSize.StepBased(8.sp, size.sp, 0.5.sp),
+    )
+}
 
 /** One line that shrinks to fit, for places that can't grow with a large text setting. */
 @Composable
@@ -126,21 +165,49 @@ private fun ButtonText(text: String) =
 fun ButtonPair(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), content = content)
 
+/** A temperature that rolls up or down when it changes. */
+@Composable
+fun Rolling(temp: Int?, modifier: Modifier = Modifier, show: @Composable (String) -> Unit) = AnimatedContent(
+    temp, modifier, contentAlignment = Alignment.Center, label = "temperature",
+    transitionSpec = {
+        val up = (targetState ?: 0) > (initialState ?: 0)
+        (slideInVertically { if (up) it / 3 else -it / 3 } + fadeIn(tween(160))) togetherWith
+            (slideOutVertically { if (up) -it / 3 else it / 3 } + fadeOut(tween(100))) using SizeTransform(clip = false)
+    },
+) { show(it?.let(::degrees) ?: "--") }
+
+/** Fades content out where it scrolls under whatever is above it. */
+@Composable
+fun Modifier.scrolls(state: ScrollState): Modifier {
+    val colour = palette.background
+    return drawWithContent {
+        drawContent()
+        val depth = minOf(state.value.toFloat(), 14.dp.toPx())
+        if (depth > 0) drawRect(Brush.verticalGradient(listOf(colour, colour.copy(alpha = 0f)), endY = depth), size = size.copy(height = depth))
+    }.verticalScroll(state)
+}
+
 @Composable
 fun RoundButton(
     icon: ImageVector,
     label: String,
     size: Dp = 48.dp,
     enabled: Boolean = true,
-    hot: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val fill = if (hot) Color.White else palette.action
-    val ink = if (hot) Color(0xFF8F2204) else palette.onAction
+    val fill = palette.action
+    val ink = palette.onAction
+    val haptics = LocalHapticFeedback.current
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(dampingRatio = 0.5f, stiffness = 800f), label = "press")
     Box(
-        Modifier.size(size).clip(CircleShape)
+        Modifier.size(size).scale(scale).clip(CircleShape)
             .background(if (enabled) fill else fill.copy(alpha = 0.35f))
-            .clickable(enabled, role = Role.Button, onClick = onClick)
+            .clickable(touches, ripple(), enabled, role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            }
             .semantics { contentDescription = label },
         Alignment.Center,
     ) { Glyph(icon, tint = ink) }
@@ -153,24 +220,33 @@ fun Stepper(temp: Int, what: String, enabled: Boolean = true, change: (Int) -> U
     Arrangement.SpaceBetween, Alignment.CenterVertically,
 ) {
     RoundButton(Icons.Minus, "Lower $what", enabled = enabled && temp > 50) { change(-5) }
-    Text(degrees(temp), fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold)
+    Rolling(temp) { Text(it, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.SemiBold) }
     RoundButton(Icons.Plus, "Raise $what", enabled = enabled && temp < 300) { change(5) }
 }
 
 @Composable
-fun <T> Segments(options: List<T>, chosen: T, label: (T) -> String, choose: (T) -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp)
-        .clip(RoundedCornerShape(26.dp)).background(palette.cool).padding(4.dp).selectableGroup(),
-) {
-    for (option in options) {
-        val selected = option == chosen
-        Box(
-            Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
-                .background(if (selected) palette.action else Color.Transparent)
-                .selectable(selected, role = Role.Tab) { choose(option) },
-            Alignment.Center,
-        ) {
-            Fitted(label(option), 16, Modifier.padding(horizontal = 6.dp), if (selected) palette.onAction else palette.ink)
+fun <T> Segments(options: List<T>, chosen: T, label: (T) -> String, choose: (T) -> Unit) {
+    val at by animateFloatAsState(options.indexOf(chosen).toFloat(), spring(stiffness = 500f), label = "tab")
+    val fill = palette.action
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp)
+            .clip(RoundedCornerShape(26.dp)).background(palette.cool).padding(4.dp)
+            .drawBehind {
+                val width = size.width / options.size
+                drawRoundRect(fill, Offset(width * at, 0f), Size(width, size.height), CornerRadius(22.dp.toPx()))
+            }
+            .selectableGroup(),
+    ) {
+        for (option in options) {
+            val selected = option == chosen
+            Box(
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
+                    .selectable(selected, role = Role.Tab) { choose(option) },
+                Alignment.Center,
+            ) {
+                val ink by animateColorAsState(if (selected) palette.onAction else palette.ink, label = "tab")
+                Fitted(label(option), 16, Modifier.padding(horizontal = 6.dp), ink)
+            }
         }
     }
 }

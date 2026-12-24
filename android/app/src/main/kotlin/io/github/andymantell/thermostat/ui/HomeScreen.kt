@@ -1,28 +1,30 @@
 package io.github.andymantell.thermostat.ui
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,17 +34,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.data.HouseState
 import io.github.andymantell.thermostat.model.Floor
-import io.github.andymantell.thermostat.model.Override
 import kotlinx.coroutines.delay
 
 @Composable
@@ -63,17 +70,33 @@ fun HomeScreen(model: AppViewModel, house: HouseState, views: Map<Floor, FloorVi
             Text("Away", Modifier.padding(start = 8.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        if (views.values.all { it.settings == null }) {
+    if (views.values.all { it.settings == null }) {
+        // Readings normally arrive at once, so only explain if they don't.
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(1500)
+            slow = true
+        }
+        if (slow || house.phoneOffline || house.unreadable) Column(Modifier.padding(horizontal = 16.dp)) {
             Note(
                 if (house.unreadable) "This app is out of date" else if (house.phoneOffline) "Your phone is offline" else "Getting the latest",
                 if (house.unreadable) "It can't read the thermostats' settings. The heating carries on by itself." else "Nothing has been received yet.",
             )
         }
-        HouseNotes(house, views.values.toList()) { turningOn = true }
-        if (anyOn) AwayBanner(model, house, views)
-        Roof()
-        for ((floor, view) in views) FloorCard(model, view, house.now, last = floor == Floor.Downstairs)
+        return
+    }
+    BoxWithConstraints {
+        // On a taller phone the graphs grow to fill the screen.
+        val spare = ((maxHeight - 730.dp) / 2).coerceIn(0.dp, 64.dp)
+        Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+            HouseNotes(house, views.values.toList()) { turningOn = true }
+            if (anyOn) AwayBanner(model, house, views)
+            Roof()
+            Column(Modifier.padding(horizontal = 8.dp).border(3.dp, palette.pen).padding(3.dp)) {
+                for (view in views.values) FloorOfHouse(model, view, house.now, 80.dp + spare)
+            }
+            Pavement()
+        }
     }
 
     if (goingAway) AwaySheet(house, views, close = { goingAway = false }, start = model::startAway)
@@ -91,16 +114,23 @@ fun TurnOn(close: () -> Unit, yes: () -> Unit) = Ask(
 
 /** Everything that needs attention, for the whole house or for one floor. */
 @Composable
-fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? = null) {
+fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? = null) = Column(Modifier.animateContentSize()) {
     val known = views.filter { it.settings != null }
     val off = known.filter { !it.heatingOn }
     if (off.isNotEmpty()) {
         val unconfirmed = off.filter { it.offUnconfirmed }
         val cold = off.filter { !it.stale && it.temp != null && it.temp < 100 }
         val lines = buildList {
-            for (v in unconfirmed) {
+            val (gone, answering) = unconfirmed.partition { it.stale }
+            for (v in gone) {
                 val seen = v.lastSeen?.let { ", last seen ${agoText(it, house.now)}" }.orEmpty()
                 add("${v.floor.label} hasn't confirmed$seen. It may still heat.")
+            }
+            // Usually gone in a few seconds, so it is about as long as what replaces it.
+            if (answering.size > 1) {
+                add("Waiting for both floors to confirm that they are off. Until then, they may still heat.")
+            } else if (answering.size == 1) {
+                add("Waiting for ${answering[0].floor.label.lowercase()} to confirm that it is off. Until then, it may still heat.")
             }
             for (v in cold) add("${v.floor.label} is down to ${exactDegrees(v.temp!!)}. It won't warm up until you turn heating on.")
             for (v in known - off.toSet()) add("${v.floor.label} is still on. The app is trying to turn it off.")
@@ -159,93 +189,120 @@ private fun AwayBanner(model: AppViewModel, house: HouseState, views: Map<Floor,
         Column(Modifier.weight(1f)) {
             Text("Away at ${degrees(settings.target)}", color = Color.White, fontWeight = FontWeight.Bold)
             Text("Until ${whenText(settings.until, house.now)}", color = Color.White)
-            for (v in waiting) Small("${v.floor.label} hasn't confirmed yet", colour = Color.White)
+            // Always here, so that the page doesn't move when the thermostats answer.
+            OneLine(
+                when (waiting.size) {
+                    0 -> if (away.size == 1) "${away[0].floor.label} confirmed" else "Both floors confirmed"
+                    1 -> "${waiting[0].floor.label} not confirmed yet"
+                    else -> "Not confirmed yet"
+                },
+                14, colour = Color.White,
+            )
             for (v in views.values - away.toSet()) Small("${v.floor.label} isn't set to Away", colour = Color.White)
         }
         Button(
             model::endAway, Modifier.heightIn(min = 48.dp), enabled = !house.phoneOffline,
-            colors = ButtonDefaults.buttonColors(Color.White, Color(0xFF43204F)),
+            colors = ButtonDefaults.buttonColors(Color.White, palette.roof),
         ) { Text("I'm back", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
+/** One floor of the house: its room, then its controls and graph. */
 @Composable
-private fun Roof() {
-    val colour = palette.roof
-    Canvas(Modifier.fillMaxWidth().height(46.dp)) {
-        drawPath(
-            Path().apply {
-                moveTo(0f, size.height)
-                lineTo(size.width / 2, 4.dp.toPx())
-                lineTo(size.width, size.height)
-                close()
-            },
-            colour,
+private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphHeight: Dp) {
+    val name = view.floor.label
+    val reading = 140 * LocalDensity.current.fontScale
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().room(view, now, reading)
+                .clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }
+                .heightIn(min = 166.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                OneLine(name, 18, Modifier.padding(end = 12.dp), weight = FontWeight.Bold)
+                Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (view.calling) Glyph(Icons.Flame, 19.dp)
+                    OneLine(view.activity, 14, weight = if (view.calling) FontWeight.Bold else FontWeight.Medium)
+                }
+            }
+            // The window and radiator are on the right.
+            Temperatures(view, Modifier.padding(end = 80.dp, bottom = 6.dp))
+            Humidity(view.humidity, onColour = true)
+        }
+        // Always has room for two lines, so that the page doesn't move when the first one comes or goes.
+        val twoLines = with(LocalDensity.current) { 42.sp.toDp() }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp).heightIn(min = maxOf(48.dp, twoLines)), Arrangement.SpaceBetween, Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                view.reason?.let { OneLine(it, 16, weight = FontWeight.SemiBold) }
+                SyncLine(view, view.detail)
+            }
+            if (view.heatingOn) {
+                RoundButton(Icons.Minus, "$name cooler", enabled = view.canChange) { model.nudge(view.floor, -5) }
+                Spacer(Modifier.padding(4.dp))
+                RoundButton(Icons.Plus, "$name warmer", enabled = view.canChange) { model.nudge(view.floor, 5) }
+            }
+        }
+        MiniGraph(
+            view, now,
+            Modifier.padding(top = 6.dp)
+                .clickable(onClickLabel = "Open the graph") { model.go(Screen.OneFloor(view.floor, FloorTab.Now, showGraph = true)) }
+                .semantics { contentDescription = "$name graph" },
+            graphHeight,
         )
     }
 }
 
+/** The room's temperature, and a smaller one for what it should be. */
 @Composable
-private fun FloorCard(model: AppViewModel, view: FloorView, now: Long, last: Boolean) {
-    val fill by animateColorAsState(if (view.calling) palette.hot else palette.cool, label = "floor")
-    val ink = if (view.calling) Color.White else palette.ink
-    val soft = if (view.calling) Color.White else palette.soft
-    val name = view.floor.label
-    CompositionLocalProvider(LocalContentColor provides ink) {
-        Column(
-            Modifier.fillMaxWidth()
-                .clip(if (last) RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp) else RoundedCornerShape(0.dp))
-                .background(fill).padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(name, Modifier.padding(end = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (view.calling) Glyph(Icons.Flame, 20.dp)
-                        Small(view.activity, colour = soft)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(
-                        view.temp?.let(::exactDegrees) ?: "--",
-                        fontSize = 56.sp, lineHeight = 60.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.5).sp,
-                    )
-                    Humidity(view.humidity, onColour = true)
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(view.headline, fontWeight = FontWeight.SemiBold)
-                    Small(view.detail, colour = soft)
-                }
-                if (view.heatingOn) {
-                    RoundButton(Icons.Minus, "$name cooler", enabled = view.canChange, hot = view.calling) { model.nudge(view.floor, -5) }
-                    Spacer(Modifier.padding(4.dp))
-                    RoundButton(Icons.Plus, "$name warmer", enabled = view.canChange, hot = view.calling) { model.nudge(view.floor, 5) }
-                }
-            }
-            SyncLine(view)
-            MiniGraph(
-                view, now,
-                Modifier.padding(top = 12.dp)
-                    .clickable(onClickLabel = "Open the graph") { model.go(Screen.OneFloor(view.floor, FloorTab.Now, showGraph = true)) }
-                    .semantics { contentDescription = "$name graph" },
-            )
+private fun Temperatures(view: FloorView, modifier: Modifier = Modifier) = BoxWithConstraints(
+    modifier.clearAndSetSemantics {
+        val current = view.temp?.let(::exactDegrees) ?: "unknown"
+        contentDescription = (if (view.stale) "Last reading " else "Current ") + current +
+            (view.target?.temp?.takeIf { view.heatingOn }?.let { ", desired ${degrees(it)}" }.orEmpty())
+    },
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    fun style(size: Float, weight: FontWeight) =
+        TextStyle(fontFamily = Figtree, fontSize = size.sp, fontWeight = weight, letterSpacing = (-0.02).em)
+
+    // Sized for the widest numbers, so that they don't change size from one reading to the next.
+    val room = constraints.maxWidth
+    val fit = remember(room, density) {
+        fun width(text: String, style: TextStyle) = measurer.measure(text, style).size.width
+        val widest = width("28.8°", style(50f, FontWeight.Bold)) + width("/28.5°", style(30f, FontWeight.SemiBold)) + with(density) { 26.dp.toPx() }
+        minOf(1f, room / widest)
+    }
+    val labels = with(density) { minOf(12.sp.toDp(), 14.dp).toSp() }
+
+    @Composable
+    fun RowScope.Number(text: String, label: String, style: TextStyle, colour: Color = LocalContentColor.current) =
+        Column(Modifier.alignByBaseline()) {
+            // The same depth below each baseline puts the labels in line.
+            val depth = with(density) { (50 * fit * 0.24f).sp.toDp() }
+            Text(text, Modifier.paddingFromBaseline(bottom = depth), colour, style = style, maxLines = 1, softWrap = false)
+            Text(label, fontSize = labels, lineHeight = 1.2.em, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         }
-        if (!last) Spacer(Modifier.fillMaxWidth().height(6.dp).background(palette.roof))
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Number(view.temp?.let(::exactDegrees) ?: "--", if (view.stale) "Last reading" else "Current", style(50 * fit, FontWeight.Bold))
+        val target = view.target?.temp?.takeIf { view.heatingOn }
+        if (target != null) {
+            Number("/", "", style(30 * fit, FontWeight.Normal), palette.soft)
+            Number(degrees(target), "Desired", style(30 * fit, FontWeight.SemiBold))
+        }
     }
 }
 
-/** Follows a change from the phone to the thermostat. */
+/** Follows a change from the phone to the thermostat. Null when there is nothing to say. */
 @Composable
-fun SyncLine(view: FloorView) {
+private fun syncing(view: FloorView): Pair<ImageVector, String>? {
     val state = view.state
-    if (state.shadow == null) return
     var justConfirmed by remember { mutableStateOf(false) }
     var wasWaiting by remember { mutableStateOf(false) }
     LaunchedEffect(state.confirmed) {
+        if (state.shadow == null) return@LaunchedEffect
         if (!state.confirmed) {
             wasWaiting = true
         } else if (wasWaiting) {
@@ -256,20 +313,37 @@ fun SyncLine(view: FloorView) {
         }
     }
     val problem = state.status?.status?.error.orEmpty()
-    val (icon, text) = when {
+    return when {
+        state.shadow == null -> null
         state.sending.isNotEmpty() -> Icons.Wait to "Sending"
-        !state.confirmed && problem.isNotEmpty() && problem != "sensor" -> Icons.Unit to "The thermostat couldn't use these settings"
-        !state.confirmed && view.offline -> Icons.Wait to "Sent. Waiting for the thermostat to reconnect"
+        !state.confirmed && problem.isNotEmpty() && problem != "sensor" -> Icons.Unit to "Thermostat couldn't use this"
+        !state.confirmed && view.offline -> Icons.Wait to "Waiting for it to reconnect"
         !state.confirmed -> Icons.Wait to "Sent to thermostat"
         justConfirmed -> Icons.Tick to "Thermostat is using this"
-        view.override?.by == Override.DEVICE -> Icons.Unit to "Changed on the thermostat"
-        else -> return
+        else -> null
     }
-    Row(
-        Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-    ) {
-        Glyph(icon, 17.dp)
-        Small(text, colour = LocalContentColor.current)
+}
+
+/**
+ * Normally [text]. While a change is on its way to the thermostat, its progress takes the same
+ * place, so nothing else on the screen moves.
+ */
+@Composable
+fun SyncLine(view: FloorView, text: String, size: Int = 14, colour: Color = palette.soft, align: Alignment = Alignment.CenterStart) {
+    val sync = syncing(view)
+    Crossfade(sync, if (sync != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier, label = "sync") {
+        if (it == null) {
+            OneLine(text, size, colour = colour, align = align)
+        } else {
+            val ink = LocalContentColor.current
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                Arrangement.spacedBy(6.dp, if (align == Alignment.Center) Alignment.CenterHorizontally else Alignment.Start),
+                Alignment.CenterVertically,
+            ) {
+                Glyph(it.first, 16.dp, tint = ink)
+                OneLine(it.second, size, Modifier.weight(1f, fill = false), colour = ink)
+            }
+        }
     }
 }
