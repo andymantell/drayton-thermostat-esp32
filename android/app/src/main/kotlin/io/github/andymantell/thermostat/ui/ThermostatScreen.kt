@@ -1,0 +1,135 @@
+package io.github.andymantell.thermostat.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.andymantell.thermostat.model.Floor
+import kotlinx.coroutines.flow.collectLatest
+
+@Composable
+fun ThermostatScreen(model: AppViewModel) = ThermostatTheme {
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(model) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.poll() } }
+
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("app", 0)
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedToNotify", false)) {
+            prefs.edit { putBoolean("askedToNotify", true) }
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(model) {
+        model.messages.collectLatest {
+            // A new message replaces the one on screen.
+            val result = snackbar.showSnackbar(it.text, it.undo?.let { "Undo" }, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) it.undo?.invoke()
+        }
+    }
+    Screens(model, snackbar)
+}
+
+@Composable
+fun Screens(model: AppViewModel, snackbar: SnackbarHostState) {
+    val house by model.house.collectAsStateWithLifecycle()
+    val views = Floor.entries.associateWith { FloorView(it, house.floor(it), house) }
+    BackHandler(model.back() != null) { model.back()?.let(model::go) }
+
+    CompositionLocalProvider(LocalContentColor provides palette.ink) {
+        Box(Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f)) {
+                    when (val s = model.screen) {
+                        Screen.Home -> HomeScreen(model, house, views)
+                        is Screen.OneFloor -> FloorScreen(model, house, views.getValue(s.floor), s)
+                        is Screen.OneDay -> DayScreen(model, house, s.floor, s.day)
+                        Screen.House -> HouseSettingsScreen(model, house, views)
+                        Screen.Demo -> DemoScreen(model, house)
+                    }
+                    Box(Modifier.fillMaxWidth()) { SnackbarHost(snackbar) }
+                }
+                SaveBars(model, house)
+                if (model.screen !is Screen.OneDay && model.screen != Screen.Demo) NavigationBar(model)
+            }
+        }
+        model.clash?.let {
+            Ask(
+                "Someone else changed this schedule",
+                "The ${it.label.lowercase()} schedule was saved from another phone while you were editing. Choose which one to keep.",
+                yes = "Keep mine", no = "Use theirs",
+                onNo = model::useTheirs, onClose = model::closeClash, onYes = { model.saveWeek(it, keepMine = true) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavigationBar(model: AppViewModel) {
+    val screen = model.screen
+    Column {
+        Line()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 6.dp, bottom = 8.dp).selectableGroup()) {
+            Item("Home", Icons.Home, screen == Screen.Home, Modifier.weight(1f)) { model.go(Screen.Home) }
+            for ((floor, icon) in listOf(Floor.Upstairs to Icons.Upstairs, Floor.Downstairs to Icons.Downstairs)) {
+                Item(floor.label, icon, (screen as? Screen.OneFloor)?.floor == floor, Modifier.weight(1f)) { model.openFloor(floor) }
+            }
+            Item("Settings", Icons.Settings, screen == Screen.House, Modifier.weight(1f)) { model.go(Screen.House) }
+        }
+    }
+}
+
+@Composable
+private fun Item(name: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) = Column(
+    modifier.clip(RoundedCornerShape(15.dp)).selectable(selected, role = Role.Tab, onClick = onClick).padding(vertical = 2.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    val ink = if (selected) palette.ink else palette.soft
+    Box(
+        Modifier.size(60.dp, 30.dp).background(if (selected) palette.cool else Color.Transparent, RoundedCornerShape(15.dp)),
+        Alignment.Center,
+    ) { Glyph(icon, tint = ink) }
+    Fitted(name, 14, colour = ink, weight = if (selected) FontWeight.Bold else FontWeight.Medium)
+}
