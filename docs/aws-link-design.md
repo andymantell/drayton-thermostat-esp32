@@ -34,6 +34,8 @@ Agreed by Andy on 24 December 2026:
 - 16 °C is held when the time is unknown.
 - Two people use the app, on two Android phones, each with their own login.
 - All the parts are bought in one go. See [Hardware](#hardware).
+- Temperatures can be changed on the thermostat as well as in the app. Turning one up on
+  the thermostat lasts until the scheduled bedtime change.
 - Andy's existing AWS account, in the London region (`eu-west-2`).
 
 Still to settle:
@@ -41,6 +43,16 @@ Still to settle:
 - **What the SCR does when messages stop.** This needs a test on the real receivers, and
   the result can change the design. See
   [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
+
+Defaults chosen for changes made on the thermostat, which Andy can alter:
+
+| Situation | Default |
+|---|---|
+| Turned **down** rather than up | Same rule: it lasts until bedtime. |
+| Changed **after bedtime** | Lasts until the next scheduled change, normally the morning, so it doesn't run through the next day. |
+| App and thermostat both make a change | The most recent one wins, even if the thermostat was offline. |
+| Mode is `off` | The thermostat shows "Off" and its temperature buttons do nothing. |
+| Bedtime is moved while an override is running | The override keeps its original end time. |
 
 ## Hardware
 
@@ -119,15 +131,15 @@ same shadow would cause false conflicts.
       "mode": "auto",
       "fallback": 160,
       "week": [
-        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
-        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
-        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
-        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
-        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["23:00", 160]],
-        [["08:00", 200], ["23:00", 160]],
-        [["08:00", 200], ["22:30", 160]]
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160, "bed"]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160, "bed"]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160, "bed"]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160, "bed"]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["23:00", 160, "bed"]],
+        [["08:00", 200], ["23:00", 160, "bed"]],
+        [["08:00", 200], ["22:30", 160, "bed"]]
       ],
-      "override": { "target": 210, "until": 1798221600, "setAt": 1798214400 }
+      "override": { "target": 210, "until": 1798221600, "setAt": 1798214400, "by": "app" }
     }
   }
 }
@@ -138,8 +150,8 @@ same shadow would cause false conflicts.
 | `schema` | Format number. A thermostat rejects a number it doesn't know. |
 | `mode` | `auto` follows the schedule. `off` only protects against frost, at 7 °C. |
 | `fallback` | Temperature to hold when the time is unknown. |
-| `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. |
-| `override` | Hold `target` until `until`. `setAt` is when it was requested. |
+| `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. `"bed"` marks a bedtime change, and a week needs at least one. |
+| `override` | Hold `target` until `until`. `setAt` is when it was requested. `by` is `app` or `device`, so that the app can show where it was set. |
 
 - **Temperatures are whole tenths of a degree** (`205` is 20.5 °C). Decimals can be
   rounded differently on each side, and AWS would then report a difference that never clears.
@@ -147,6 +159,9 @@ same shadow would cause false conflicts.
   thermostat applies GMT and BST itself, so 06:30 stays 06:30 when the clocks change.
 - **The week is one array on purpose.** AWS [replaces arrays whole][document] but merges
   objects key by key. An array can't end up as a mix of two schedules.
+- **Bedtime is marked, not guessed.** The last change of the day isn't always bedtime, and
+  a late one can fall after midnight, in the next day's list. The app marks the last
+  change of each day by default, and people can move the marker.
 - **An override is cancelled by setting `until` to 0, not by deleting it.** AWS leaves
   fields that exist only in `reported` out of the difference it sends, so the thermostat
   would not be told about a deletion.
@@ -242,7 +257,7 @@ without changing the other shadows.
 ### Size
 
 The example schedule above is well under 1 KB. A week with the maximum 70 entries, held
-in both `desired` and `reported`, is about 2.2 KB. A full 48 hours of
+in both `desired` and `reported`, is about 2.3 KB. A full 48 hours of
 history is about 2.1 KB. The [limit][quotas] is 8 KB per shadow.
 
 ## Keeping in step
@@ -250,10 +265,12 @@ history is about 2.1 KB. The [limit][quotas] is 8 KB per shadow.
 On every connection, the thermostat:
 
 1. Subscribes to its `settings` replies and change notices.
-2. Fetches the whole `settings` document.
-3. Checks it, saves it, applies it, and reports what it is now running.
+2. Fetches the whole `settings` document and checks it.
+3. Keeps whichever override has the later `setAt`, its own or the one from AWS.
+4. Saves and applies the result, and reports what it is now running. If its own override
+   won, it writes that to `desired` too.
 
-A change notice (`delta`) is only a prompt to repeat steps 2 and 3. It is not applied
+A change notice (`delta`) is only a prompt to repeat steps 2 to 4. It is not applied
 directly, so a lost or out-of-order notice does no harm. AWS does not guarantee the
 [order of these messages][shadows].
 
@@ -262,11 +279,49 @@ idea, kept as a safety net.
 
 **Two people editing at once:** the app sends the version number that it last read. If
 the settings have changed since, AWS rejects the write with a [409 conflict][errors]. The
-app then reloads and asks the person to try again.
+app then reloads. If only the override had changed, it sends the edit again by itself.
+Otherwise it asks the person to try again.
 
-**Changes on the thermostat's own screen:** a tap creates an override, never a schedule
-change. It works offline. When the connection returns, the override with the later
-`setAt` wins, and the thermostat writes the winner to both `desired` and `reported`.
+## Changes made on the thermostat
+
+Buttons on the screen raise or lower the target in 0.5 °C steps, between 5 and 30 °C. This
+creates an override and never edits the weekly schedule.
+
+**How long it lasts:**
+
+- Before bedtime, it lasts until the next change marked `"bed"`.
+- If the current schedule entry is itself marked `"bed"`, it lasts until the next
+  scheduled change.
+- If no bedtime falls in the next 24 hours, it lasts until the next scheduled change.
+
+For example, with bedtime at 22:30 and a 06:30 morning change, turning it up to 21 °C at
+18:00 holds 21 °C until 22:30, straight through any changes in between. Doing the same at
+23:00 holds it until 06:30.
+
+The thermostat works out the end time once and stores it in `until`. A "Back to schedule"
+button cancels an override, including one set in the app. An override set in the app uses
+the same end time unless the person picks another.
+
+**How it reaches the app:** the thermostat applies the change at once, then writes the
+override to both `desired` and `reported`. An open app shows it at its next check, within
+about 10 seconds. While the thermostat is offline the app can't know about the change.
+
+**If both change it:** the later `setAt` wins, and a cancellation counts as a change. For
+example, if someone sets 21 °C on an offline thermostat at 18:00 and someone else sets
+19 °C in the app at 19:00, the thermostat switches to 19 °C when it reconnects. This is the
+same result as if it had been online. If the winning override has already ended, the
+schedule resumes.
+
+- When writing to `desired`, the thermostat sends the version number it last read. If
+  AWS rejects it, the thermostat fetches the document and compares again, so it can't
+  overwrite a newer change from the app.
+- `setAt` from the app relies on the phone's clock. The thermostat treats a time in the
+  future as "now", so a wrong clock can't block later changes. If the times are equal, the
+  copy in AWS wins.
+
+**If the time is unknown:** the end time can't be worked out, so the chosen temperature
+replaces the fallback temperature for up to 12 hours. When the clock is set, it becomes a
+normal override, dated from when the button was pressed. A restart before then loses it.
 
 ## Screen
 
@@ -277,9 +332,9 @@ change. It works offline. When the connection returns, the override with the lat
 - It also wakes by itself if a fault appears, then turns off again as usual. The fault
   stays on display the next time it is woken, until it clears.
 
-M5Stack's display library [switches off the backlight's supply][m5gfx] at brightness 0, and the touch panel is a separate
-chip, so touch should keep working with the backlight off. This has not been tried on the
-hardware. A dark screen should also put less heat near the sensor.
+M5Stack's display library [switches off the backlight's supply][m5gfx] at brightness 0,
+and the touch panel is a separate chip, so touch should keep working with the backlight
+off. This has not been tried on the hardware. A dark screen should also put less heat near the sensor.
 
 ## Behaviour offline and after a restart
 
@@ -288,7 +343,8 @@ down this list and uses the first line that applies:
 
 1. No valid temperature reading: stop calling for heat and show a fault.
 2. Mode is `off`: protect against frost only.
-3. Time unknown, or no saved settings: hold the fallback temperature.
+3. Time unknown, or no saved settings: hold the fallback temperature, or one just set on
+   the screen.
 4. An override is active: hold its target.
 5. Otherwise: follow the schedule.
 
