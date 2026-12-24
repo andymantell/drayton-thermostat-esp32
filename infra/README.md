@@ -31,9 +31,7 @@ npm run synth   # writes the CloudFormation template to cdk.out/
 
 ## Deploy it
 
-These commands change your AWS account. They need AWS credentials on your computer, and the
-[AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) for
-step 4.
+These commands change your AWS account. They need AWS credentials on your computer.
 
 1. Once per account and region, prepare it for CDK:
 
@@ -62,16 +60,16 @@ step 4.
    Running it again for the same person gives them a new password.
    `npm run remove-person -- someone@example.com` deletes the login and its phones.
 
-4. When the Firebase project exists, store its service account key. Until then everything else
-   works and the function logs what it would have sent.
+4. Make the key pair that signs notifications. Until then everything else works and the
+   function logs what it would have sent.
 
    ```sh
-   aws ssm put-parameter --region eu-west-2 --type SecureString \
-     --name /thermostat/firebase-service-account --value file://path/to/key.json
+   npm run setup-push
    ```
 
-   Add `--overwrite` to replace it later. The account needs the **Firebase Cloud Messaging API
-   Admin** role.
+   The private key goes straight into AWS, encrypted, and is never shown. The public key is
+   printed, for the app. Running it again prints the same public key. `--replace` makes a new
+   pair, and then phones get no notifications until the app has the new public key.
 
 5. Create each thermostat's certificate:
 
@@ -84,7 +82,7 @@ step 4.
    old one, for a lost or replaced thermostat.
 
 **This repository is public.** `outputs.json` and `secrets/` are in `.gitignore`. Never commit
-them, or the Firebase key.
+them.
 
 `npx cdk destroy` removes the stack, except for the user pool, which is kept so that logins
 aren't lost by accident. AWS refuses to delete an IoT policy while a certificate or a person
@@ -102,6 +100,8 @@ by themselves. Keep them out of the repository all the same.
 | `UserPoolId`, `UserPoolClientId` | Signing in with email and password (SRP). The client has no secret. |
 | `IdentityPoolId` | Swapping the sign-in for temporary AWS credentials (enhanced flow) |
 
+The app also needs the public key that `npm run setup-push` prints.
+
 Shadow requests are signed with SigV4, service name `iotdata`:
 
 ```
@@ -111,20 +111,40 @@ POST https://{IotEndpoint}/things/upstairs/shadow?name=settings
 
 ### Registering a phone
 
-The app writes its Firebase Installation ID to `phones` on `household`, using its Cognito
-identity ID so that `remove-person` can find it:
+The app gets a web push address from Google Play services through
+[UnifiedPush](https://unifiedpush.org/kdoc/embedded_fcm_distributor/), using only the public key.
+No Firebase project is involved. It writes the address to `phones` on `household`, under a random
+ID that it makes once and keeps. The Cognito identity ID is there so that `remove-person` can find
+the phone:
 
 ```json
-{ "state": { "reported": { "phones": { "FIREBASE_INSTALLATION_ID": { "identityId": "eu-west-2:..." } } } } }
+{
+  "state": {
+    "reported": {
+      "phones": {
+        "RANDOM_ID": {
+          "identityId": "eu-west-2:...",
+          "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+          "p256dh": "...",
+          "auth": "..."
+        }
+      }
+    }
+  }
+}
 ```
 
-Setting an ID to `null` removes that phone, for example on signing out or when the ID
-changes. The function removes a phone by itself when Google says the app is gone.
+- `p256dh` and `auth` are the phone's public key and shared secret, in unpadded base64url. The
+  function uses them to encrypt messages, so that only the phone can read them.
+- The app should write this whenever its address changes and each time it starts, because the
+  function removes a phone by itself when Google says the address is gone.
+- Setting an ID to `null` removes that phone, for example on signing out.
+- The function ignores addresses that aren't at `https://fcm.googleapis.com/`.
 
 ### Notification messages
 
-These are FCM data messages, so the app builds the notification. Every value is a string.
-Temperatures are tenths of a degree and times are UTC epoch seconds.
+Each message is a JSON object, encrypted as web push (`aes128gcm`), and the app builds the
+notification. Every value is a string. Temperatures are tenths of a degree and times are UTC epoch seconds.
 
 | `type` | Other fields |
 |---|---|
@@ -153,6 +173,7 @@ The function relies on these details, which add to the design:
 
 ## To check on the first deployment
 
+- That a notification sent by the function reaches a phone.
 - That the app can read and write shadows with the permissions here.
 - That a thermostat can connect and reach its shadows, and is refused the other floor's.
 - That the status rule runs the function when `cold` or `error` changes, and not otherwise.

@@ -34,9 +34,9 @@ try {
 } catch (error) {
   if (!(error instanceof ResourceNotFoundException)) throw error;
 }
-const theirs = Object.keys(phones).filter((fid) => phones[fid]?.identityId === identityId);
+const theirs = Object.keys(phones).filter((id) => phones[id]?.identityId === identityId);
 if (theirs.length > 0) {
-  const reported = { phones: Object.fromEntries(theirs.map((fid) => [fid, null])) };
+  const reported = { phones: Object.fromEntries(theirs.map((id) => [id, null])) };
   await shadows.send(
     new UpdateThingShadowCommand({
       ...shadow,

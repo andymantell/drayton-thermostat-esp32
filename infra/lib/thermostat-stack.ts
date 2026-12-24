@@ -23,11 +23,11 @@ import * as cr from 'aws-cdk-lib/custom-resources';
 import type { Construct } from 'constructs';
 import {
   ALERTS_SHADOW,
-  FIREBASE_KEY_PARAMETER,
   FLOORS,
   FLOOR_SHADOWS,
   HOUSEHOLD,
   PHONES_SHADOW,
+  PUSH_KEYS_PARAMETER,
 } from './names.ts';
 
 const POLICY_VERSION = '2012-10-17';
@@ -217,7 +217,7 @@ export class ThermostatStack extends Stack {
         format: OutputFormat.ESM,
         target: 'node24',
         minify: true,
-        // google-auth-library contains CommonJS code that calls require().
+        // web-push depends on CommonJS code that calls require().
         banner: "import { createRequire } from 'node:module';const require = createRequire(import.meta.url);",
       },
       logGroup: new logs.LogGroup(this, 'NotifyLogs', {
@@ -244,7 +244,7 @@ export class ThermostatStack extends Stack {
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['ssm:GetParameter'],
-        resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${FIREBASE_KEY_PARAMETER}`],
+        resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${PUSH_KEYS_PARAMETER}`],
       }),
     );
 

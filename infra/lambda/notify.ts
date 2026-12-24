@@ -11,14 +11,14 @@ import {
 import { GetParameterCommand, ParameterNotFound, SSMClient } from '@aws-sdk/client-ssm';
 import {
   ALERTS_SHADOW,
-  FIREBASE_KEY_PARAMETER,
   FLOORS,
   HOUSEHOLD,
   PHONES_SHADOW,
+  PUSH_KEYS_PARAMETER,
   type Floor,
 } from '../lib/names.ts';
-import { accessTokens, sendToPhone, type ServiceAccount } from './fcm.ts';
 import { dueAlerts, heating, overrideMessage, type Alerts, type Message, type Settings, type Status } from './messages.ts';
+import { isAddress, sendToPhone, type PushKeys } from './push.ts';
 
 interface Shadow<T> {
   state?: { desired?: T; reported?: T };
@@ -52,46 +52,48 @@ async function updateReported(shadowName: string, reported: object): Promise<voi
   await iot.send(new UpdateThingShadowCommand({ thingName: HOUSEHOLD, shadowName, payload }));
 }
 
-let firebase: { projectId: string; token: () => Promise<string> } | undefined;
+let pushKeys: PushKeys | undefined;
 
-/** Undefined until Andy has created the Firebase project and stored its key. */
-async function connectFirebase() {
-  if (firebase) return firebase;
+/** Undefined until scripts/setup-push.ts has been run. */
+async function loadPushKeys(): Promise<PushKeys | undefined> {
+  if (pushKeys) return pushKeys;
   try {
-    const { Parameter } = await ssm.send(
-      new GetParameterCommand({ Name: FIREBASE_KEY_PARAMETER, WithDecryption: true }),
-    );
-    const account = JSON.parse(Parameter?.Value ?? '') as ServiceAccount;
-    firebase = { projectId: account.project_id, token: accessTokens(account) };
-    return firebase;
+    const { Parameter } = await ssm.send(new GetParameterCommand({ Name: PUSH_KEYS_PARAMETER, WithDecryption: true }));
+    const { publicKey, privateKey } = JSON.parse(Parameter?.Value ?? '') as PushKeys;
+    return (pushKeys = { publicKey, privateKey });
   } catch (error) {
     if (error instanceof ParameterNotFound) return undefined;
     // Parse errors can quote their input, which here is a private key.
-    if (error instanceof SyntaxError) throw new Error(`${FIREBASE_KEY_PARAMETER} is not valid JSON`);
+    if (error instanceof SyntaxError) throw new Error(`${PUSH_KEYS_PARAMETER} is not valid JSON`);
     throw error;
   }
 }
 
 /** True if at least one phone was reached. */
 async function sendToAll(message: Message): Promise<boolean> {
-  const connection = await connectFirebase();
-  if (!connection) {
-    console.warn(`Not sent, because ${FIREBASE_KEY_PARAMETER} doesn't exist yet: ${message.data.type}`);
+  const keys = await loadPushKeys();
+  if (!keys) {
+    console.warn(`Not sent, because ${PUSH_KEYS_PARAMETER} doesn't exist yet: ${message.data.type}`);
     return false;
   }
   const { state } = await readShadow<{ phones?: Record<string, unknown> }>(HOUSEHOLD, PHONES_SHADOW);
-  const fids = Object.keys(state?.reported?.phones ?? {});
-  if (fids.length === 0) {
+  const phones = Object.entries(state?.reported?.phones ?? {});
+  if (phones.length === 0) {
     console.warn(`Not sent, because no phones are registered: ${message.data.type}`);
     return false;
   }
 
-  const token = await connection.token();
-  const outcomes = await Promise.all(fids.map((fid) => sendToPhone(connection.projectId, token, fid, message)));
+  const outcomes = await Promise.all(
+    phones.map(([id, address]) => {
+      if (isAddress(address)) return sendToPhone(keys, address, message);
+      console.error(`Phone ${id} has no usable address`);
+      return 'failed' as const;
+    }),
+  );
 
-  const gone = fids.filter((_, i) => outcomes[i] === 'gone');
+  const gone = phones.filter((_, i) => outcomes[i] === 'gone');
   if (gone.length > 0) {
-    await updateReported(PHONES_SHADOW, { phones: Object.fromEntries(gone.map((fid) => [fid, null])) });
+    await updateReported(PHONES_SHADOW, { phones: Object.fromEntries(gone.map(([id]) => [id, null])) });
   }
   if (outcomes.includes('sent')) return true;
   // Failing makes Lambda try again. If one phone was reached, a retry would only repeat it there.
