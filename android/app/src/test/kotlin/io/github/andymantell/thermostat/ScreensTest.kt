@@ -188,6 +188,8 @@ class ScreensTest {
         val section = { listOf(rule.onNodeWithText("Temperature and humidity")) }
         rule.onNodeWithContentDescription("Upstairs warmer").performClick()
         rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1000)
+        shoot("sending")
         staysStill("Sent to thermostat", "Thermostat is using this", places = home)
         play(Situation.TurnedUp)
         tab("Downstairs")
@@ -199,7 +201,9 @@ class ScreensTest {
         rule.waitForIdle()
         rule.onNodeWithText("Start now").performScrollTo().performClick()
         rule.waitForIdle()
-        staysStill("Neither floor has confirmed yet", "Both floors are using this", places = home)
+        rule.mainClock.advanceTimeBy(1000)
+        shoot("away-sending")
+        staysStill("Not confirmed yet", "Both floors confirmed", places = home)
     }
 
     @Test
@@ -214,6 +218,7 @@ class ScreensTest {
         rule.runOnIdle { model.setHeating(false) }
         rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithText("Turning heating off").assertExists()
+        shoot("turning-off")
         staysStill("Turning heating off", "Heating off") {
             listOf("Upstairs graph", "Downstairs graph").map { rule.onNodeWithContentDescription(it) }
         }

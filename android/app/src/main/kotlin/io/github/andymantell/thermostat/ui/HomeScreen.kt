@@ -187,9 +187,9 @@ private fun AwayBanner(model: AppViewModel, house: HouseState, views: Map<Floor,
             // Always here, so that the page doesn't move when the thermostats answer.
             OneLine(
                 when (waiting.size) {
-                    0 -> if (away.size == 1) "${away[0].floor.label} is using this" else "Both floors are using this"
-                    1 -> "${waiting[0].floor.label} hasn't confirmed yet"
-                    else -> "Neither floor has confirmed yet"
+                    0 -> if (away.size == 1) "${away[0].floor.label} confirmed" else "Both floors confirmed"
+                    1 -> "${waiting[0].floor.label} not confirmed yet"
+                    else -> "Not confirmed yet"
                 },
                 14, colour = Color.White,
             )
