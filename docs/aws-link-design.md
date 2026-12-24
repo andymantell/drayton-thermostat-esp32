@@ -44,6 +44,8 @@ Agreed by Andy on 24 December 2026:
   never comes on, and the system only monitors temperature.
 - There is no frost protection. Instead, if the heating is off and a room drops below
   10 °C, both phones get a warning. For holidays, the heating stays on at a low temperature.
+- Both phones are told if a temperature sensor fails or a thermostat stays offline, whether
+  the heating is on or off.
 - When a temperature is overridden, both phones get a notification with a button to go back
   to the schedule.
 - Andy's existing AWS account, in the London region (`eu-west-2`).
@@ -65,7 +67,7 @@ Defaults chosen for details Andy hasn't specified:
 | Who is notified of an override | Both phones, including the one that set it. |
 | Cold warning repeats | Once a day while the room stays cold. |
 | Cold warnings stop | At 10.5 °C, or when the heating is switched on. |
-| The temperature can't be checked while the heating is off | One warning: straight away for a failed sensor, or after 6 hours for an offline thermostat. |
+| Fault messages | One each time: straight away for a failed sensor, or after 6 hours for an offline thermostat. |
 | One date is changed on the graph | No notification. Those are for overrides only. |
 | Bedtime is moved while an override is running | The override keeps its original end time. |
 
@@ -504,20 +506,33 @@ its own Android notification category, so that it can have a different sound.
   the temperature hovers around 10 °C.
 - **Each floor** is separate.
 
-**When the thermostat can't warn anyone:**
-
-| Problem | What happens while the heating is off |
-|---|---|
-| Sensor failed | The thermostat is still online, so its `error` goes to the function by the same route. Phones show "Downstairs can't read the temperature, so it can't warn you if it gets cold." |
-| Thermostat offline: no power, Wi-Fi, internet, or it has failed | AWS can't tell the reason. A second trigger runs the function every hour to check when each thermostat was last seen. After 6 hours, phones show "Downstairs has been offline since 14:20, so it can't warn you if it gets cold." |
-| Thermostat never received the switch-off | It isn't in `off` mode, so it doesn't send cold warnings. The hourly check looks at the setting the app asked for, so the offline warning still works. |
-
-Each of these is sent once, and clears when the sensor or connection recovers. The function
-records what it has sent in a shadow named `alerts` on the `household` thing. When a
-thermostat reconnects to a cold room, the cold warning follows straight away.
-
 This is a warning, not protection. It won't arrive if AWS or Google has a fault, or if a phone
-is off, has no signal or blocks the app's notifications.
+is off, has no signal or blocks the app's notifications. A thermostat that is offline or has
+no working sensor can't send it either, which the next section covers.
+
+## Fault messages
+
+Both phones are told about these faults whether the heating is on or off. The wording says
+what the fault means at the time:
+
+| Fault | Heating on | Heating off |
+|---|---|---|
+| Temperature sensor failed | "Downstairs can't read the temperature, so it has stopped heating." | "Downstairs can't read the temperature, so it can't warn you if it gets cold." |
+| Thermostat offline for 6 hours | "Downstairs has been offline since 14:20. It may still be heating to its saved schedule, but changes won't reach it." | "Downstairs has been offline since 14:20, so it can't warn you if it gets cold." |
+
+- **Failed sensor:** the thermostat is still online, so the rule passes a change in its
+  `error` to the function straight away.
+- **Offline:** AWS can't tell whether the cause is power, Wi-Fi, the internet or the
+  thermostat itself. A second trigger runs the function every hour to check when each
+  thermostat was last seen.
+- **On or off** is taken from the setting that the app asked for, because an offline
+  thermostat may not have received it. If it was switched off but never confirmed, the
+  message adds that it may still be heating.
+- **Each is sent once** and clears when the sensor or connection recovers. Switching the
+  heating on or off doesn't send it again. The function records what it has sent in a shadow
+  named `alerts` on the `household` thing.
+- **After recovery:** if a thermostat reconnects to a cold room with the heating off, the cold
+  warning follows.
 
 ## Screen
 
@@ -553,7 +568,7 @@ down this list and uses the first line that applies:
 | Power cut, internet back afterwards | The fallback temperature is held until the time arrives from the internet, then the schedule resumes. |
 | Power cut, internet still down | The fallback temperature is held until the internet returns. |
 | First start, or saved settings lost | No heat until settings arrive from AWS. Holding 16 °C here could turn the heating on in summer. |
-| Temperature sensor fails | No heat, with a fault on the screen and in the app, until it is fixed. |
+| Temperature sensor fails | No heat until it is fixed. The fault shows on the screen and in the app, and both phones get a [message](#fault-messages). |
 
 **The clock:** the CoreS3 SE has a clock chip (BM8563), but its [documentation][cores3se]
 shows no battery and doesn't say whether the chip has backup power. Assume that it
