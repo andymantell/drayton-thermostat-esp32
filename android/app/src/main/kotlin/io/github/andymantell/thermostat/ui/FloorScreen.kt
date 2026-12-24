@@ -98,11 +98,10 @@ private fun NowTab(model: AppViewModel, house: HouseState, view: FloorView, show
 
 @Composable
 private fun Hero(model: AppViewModel, view: FloorView) {
-    val fill by animateColorAsState(if (view.calling) palette.hot else palette.cool, label = "floor")
     val name = view.floor.label
-    CompositionLocalProvider(LocalContentColor provides if (view.calling) Color.White else palette.ink) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(wallColour(view))) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill).padding(horizontal = 18.dp, vertical = 22.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 18.dp, bottom = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val reading = view.temp?.let { (if (view.stale) "Last reading " else "Now ") + exactDegrees(it) } ?: "No reading"
@@ -114,9 +113,9 @@ private fun Hero(model: AppViewModel, view: FloorView) {
             }
             Text("$reading · ${view.activity}", textAlign = TextAlign.Center)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                RoundButton(Icons.Minus, "$name cooler", 60.dp, view.canChange, view.calling) { model.nudge(view.floor, -5) }
+                RoundButton(Icons.Minus, "$name cooler", 60.dp, view.canChange) { model.nudge(view.floor, -5) }
                 Rolling(view.target?.temp, Modifier.weight(1f).padding(horizontal = 8.dp)) { Big(it) }
-                RoundButton(Icons.Plus, "$name warmer", 60.dp, view.canChange, view.calling) { model.nudge(view.floor, 5) }
+                RoundButton(Icons.Plus, "$name warmer", 60.dp, view.canChange) { model.nudge(view.floor, 5) }
             }
             Text(
                 when (view.target?.source) {
@@ -130,6 +129,7 @@ private fun Hero(model: AppViewModel, view: FloorView) {
             )
             SyncLine(view)
         }
+        Skirting(view)
     }
 }
 

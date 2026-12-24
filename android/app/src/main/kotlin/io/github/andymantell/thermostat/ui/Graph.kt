@@ -97,15 +97,17 @@ import kotlinx.coroutines.launch
 private const val HOUR = 3600L
 private const val DP_PER_HOUR = 60f
 private const val DAY_ROW = 26f
-private const val TOP = 46f
-private const val BOTTOM = 206f
-private const val TIMES = 216f
-private const val TIMES_LOW = 246f
-private const val BEDTIME = 260f
-private const val HUMID_TOP = 286f
-private const val HUMID_BOTTOM = 334f
-private const val AXIS = 338f
-private const val HEIGHT = 362f
+private const val SKY = 28f
+private const val SKY_HEIGHT = 16f
+private const val TOP = 62f
+private const val BOTTOM = 222f
+private const val TIMES = 232f
+private const val TIMES_LOW = 262f
+private const val BEDTIME = 276f
+private const val HUMID_TOP = 302f
+private const val HUMID_BOTTOM = 350f
+private const val AXIS = 354f
+private const val HEIGHT = 378f
 private const val Y_AXIS = 46f
 private const val SLOP = 6f
 private const val TIME_WIDTH = 44f
@@ -378,10 +380,10 @@ private fun Graph(
                     drawBackground(scale, now, end, total, colours, measurer)
                     drawHistory(scale, lines.first, lines.second, colours)
                     drawPlan(scale, planned, colours, measurer, now)
-                    line(scale.x(now), 40f, scale.x(now), HUMID_BOTTOM + 4, colours.ink, 1.5f)
-                    label("Now", scale.x(now), 37f, colours.ink, measurer, bold = true)
+                    line(scale.x(now), SKY + SKY_HEIGHT, scale.x(now), HUMID_BOTTOM + 4, colours.ink, 1.5f)
+                    label("Now", scale.x(now), AXIS + 14, colours.ink, measurer, bold = true)
                     lines.first.lastOrNull()?.lastOrNull()?.let { (time, temp) -> dot(scale.x(time), scale.y(temp.toFloat()), heatAt(temp), colours.background) }
-                    if (looking != null) line(scale.x(looking), 42f, scale.x(looking), HUMID_BOTTOM + 4, colours.ink, 1f, dash(4f, 3f))
+                    if (looking != null) line(scale.x(looking), SKY + SKY_HEIGHT, scale.x(looking), HUMID_BOTTOM + 4, colours.ink, 1f, dash(4f, 3f))
                 }
                 DayLabels(scale, now, end, total, scroll)
                 for (h in handles) key(h.key) {
@@ -565,9 +567,10 @@ private fun DrawScope.drawBackground(scale: Scale, now: Long, end: Long, total: 
     }
     for (temp in scale.low..scale.high step 50) line(0f, scale.y(temp.toFloat()), total, scale.y(temp.toFloat()), colours.line)
     line(0f, HUMID_BOTTOM, total, HUMID_BOTTOM, colours.line)
+    skyStrip(scale.start, end, 0f, total, SKY, SKY_HEIGHT, withSunAndMoon = true)
     for (date in dates(scale.start, end)) for (hour in 0..18 step 6) {
         val time = epoch(date, hour * 60)
-        if (time in scale.start + HOUR / 2..end - HOUR / 2) label("%02d:00".format(hour), scale.x(time), AXIS + 14, colours.soft, measurer)
+        if (time in scale.start + HOUR / 2..end - HOUR / 2 && abs(time - now) > HOUR * 3 / 4) label("%02d:00".format(hour), scale.x(time), AXIS + 14, colours.soft, measurer)
     }
 }
 
@@ -581,29 +584,12 @@ private fun DrawScope.trace(line: List<Pair<Long, Int>>, x: (Long) -> Float, y: 
 
 private fun DrawScope.drawHistory(scale: Scale, temps: List<List<Pair<Long, Int>>>, humidities: List<List<Pair<Long, Int>>>, colours: Palette) {
     val heat = Brush.verticalGradient(HeatColours, startY = scale.y(150f) * density, endY = scale.y(210f) * density)
-    // A wash of the same colour under each line, fading out towards the axis.
-    fun wash(line: List<Pair<Long, Int>>, y: (Float) -> Float, bottom: Float, brush: Brush) {
-        if (line.size < 2) return
-        val area = trace(line, scale::x, y).apply {
-            lineTo(scale.x(line.last().first) * density, bottom * density)
-            lineTo(scale.x(line.first().first) * density, bottom * density)
-            close()
-        }
-        drawPath(area, brush)
-    }
-    val glow = Brush.verticalGradient(
-        0f to HeatColours[2].copy(alpha = 0.30f), 0.4f to HeatColours[1].copy(alpha = 0.20f), 1f to HeatColours[0].copy(alpha = 0f),
-        startY = scale.y(210f) * density, endY = BOTTOM * density,
-    )
-    val mist = Brush.verticalGradient(
-        listOf(colours.humidity.copy(alpha = 0.28f), colours.humidity.copy(alpha = 0.04f)),
-        startY = HUMID_TOP * density, endY = HUMID_BOTTOM * density,
-    )
-    for (line in temps) wash(line, scale::y, BOTTOM, glow)
-    for (line in humidities) wash(line, scale::humidityY, HUMID_BOTTOM, mist)
     for (line in temps) drawPath(trace(line, scale::x, scale::y), heat, style = Stroke(3 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
     for (line in humidities) drawPath(trace(line, scale::x, scale::humidityY), colours.humidity, style = Stroke(2 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
+
+/** What's planned is dotted, because it hasn't happened yet. */
+private fun DrawScope.dots() = Stroke(3 * density, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dash(0.1f, 6f))
 
 private fun DrawScope.steps(planned: List<Planned>, x: (Long) -> Float, y: (Float) -> Float) = Path().apply {
     planned.forEachIndexed { i, p ->
@@ -620,6 +606,7 @@ private fun heatAt(temp: Int): Color {
 
 /** Where the temperature is now. */
 private fun DrawScope.dot(x: Float, y: Float, colour: Color, ring: Color) {
+    drawCircle(Color(0x66FFB45E), 13 * density, Offset(x * density, y * density))
     drawCircle(ring, 7 * density, Offset(x * density, y * density))
     drawCircle(colour, 4.5f * density, Offset(x * density, y * density))
 }
@@ -630,14 +617,7 @@ private fun DrawScope.drawPlan(scale: Scale, planned: List<Planned>, colours: Pa
         line(scale.x(p.start), scale.y(p.temp.toFloat()), scale.x(p.start), if (p.slot.entry.bed) BEDTIME - 12 else TIMES + 14, colours.planned, 1f, dash(2f, 4f))
         if (p.slot.entry.bed) label("Bedtime", scale.x(p.start), BEDTIME, colours.soft, measurer)
     }
-    for (p in planned) {
-        val top = scale.y(p.temp.toFloat())
-        drawRect(
-            Brush.verticalGradient(listOf(colours.planned.copy(alpha = 0.16f), colours.planned.copy(alpha = 0f)), top * density, BOTTOM * density),
-            Offset(scale.x(p.start) * density, top * density), Size((scale.x(p.end) - scale.x(p.start)) * density, (BOTTOM - top) * density),
-        )
-    }
-    drawPath(steps(planned, scale::x, scale::y), colours.planned, style = Stroke(3 * density, join = StrokeJoin.Round))
+    drawPath(steps(planned, scale::x, scale::y), colours.planned, style = dots())
 }
 
 /** Three hours back and three ahead, for the home screen. With the heating off, six hours back. */
@@ -660,11 +640,12 @@ fun MiniGraph(view: FloorView, now: Long, modifier: Modifier = Modifier, height:
         val floor = size.height / density - 26
         val axis = floor + 19
         val x = { t: Long -> 10 + (t - from) / (to - from).toFloat() * (width - 20) }
-        val y = { v: Float -> floor - (v - low) / (high - low) * (floor - 20) }
-        line(x(now), 8f, x(now), floor + 4, colours.ink, 1.5f)
+        val y = { v: Float -> floor - (v - low) / (high - low) * (floor - 32) }
+        skyStrip(from, to, 10f, width - 10, 7f, 6f, withSunAndMoon = false)
+        line(x(now), 13f, x(now), floor + 4, colours.ink, 1.5f)
         val heat = Brush.verticalGradient(HeatColours, startY = y(150f) * density, endY = y(210f) * density)
         for (l in lines) drawPath(trace(l, x, y), heat, style = Stroke(3 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(steps(planned, x, y), colours.planned, style = Stroke(3 * density, join = StrokeJoin.Round))
+        drawPath(steps(planned, x, y), colours.planned, style = dots())
         for (p in planned) {
             if (x(p.end) - x(p.start) > 42) label(degrees(p.temp), (x(p.start) + x(p.end)) / 2, y(p.temp.toFloat()) - 6, colours.soft, measurer)
         }

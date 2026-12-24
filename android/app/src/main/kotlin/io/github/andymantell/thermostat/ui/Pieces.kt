@@ -164,8 +164,7 @@ fun Rolling(temp: Int?, modifier: Modifier = Modifier, show: @Composable (String
 
 /** Fades content out where it scrolls under whatever is above it. */
 @Composable
-fun Modifier.scrolls(state: ScrollState): Modifier {
-    val colour = palette.background
+fun Modifier.scrolls(state: ScrollState, colour: Color = palette.background): Modifier {
     return drawWithContent {
         drawContent()
         val depth = minOf(state.value.toFloat(), 14.dp.toPx())
@@ -179,11 +178,10 @@ fun RoundButton(
     label: String,
     size: Dp = 48.dp,
     enabled: Boolean = true,
-    hot: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val fill = if (hot) Color.White else palette.action
-    val ink = if (hot) Color(0xFF8F2204) else palette.onAction
+    val fill = palette.action
+    val ink = palette.onAction
     val haptics = LocalHapticFeedback.current
     val touches = remember { MutableInteractionSource() }
     val pressed by touches.collectIsPressedAsState()
@@ -251,9 +249,9 @@ fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifier, onCli
 
 /** Something that needs attention. */
 @Composable
-fun Note(title: String, text: String, button: String? = null, enabled: Boolean = true, onClick: () -> Unit = {}) = Column(
+fun Note(title: String, text: String, button: String? = null, enabled: Boolean = true, fill: Color = palette.warning, onClick: () -> Unit = {}) = Column(
     Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
-        .background(palette.warning).padding(horizontal = 16.dp, vertical = 12.dp),
+        .background(fill).padding(horizontal = 16.dp, vertical = 12.dp),
 ) {
     Text(title, fontWeight = FontWeight.Bold)
     Text(text, fontSize = 15.sp, lineHeight = 21.sp)

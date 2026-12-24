@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -96,7 +97,12 @@ fun Screens(model: AppViewModel, snackbar: SnackbarHostState) {
     BackHandler(model.back() != null) { model.back()?.let(model::go) }
 
     CompositionLocalProvider(LocalContentColor provides palette.ink) {
-        Box(Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // The house stands on a coloured ground, which reaches behind the status bar.
+        val behind by animateColorAsState(if (model.screen == Screen.Home) palette.ground else palette.background, tween(220), label = "ground")
+        Box(Modifier.fillMaxSize().background(behind)) {
+            Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.safeDrawing).background(palette.background).align(Alignment.BottomCenter))
+        }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             // On a tablet or a phone on its side, the content stays a comfortable width.
             Column(Modifier.fillMaxHeight().widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)) {
                 Box(Modifier.weight(1f)) {
@@ -150,7 +156,7 @@ private val Screen.depth: Int
 @Composable
 private fun NavigationBar(model: AppViewModel) {
     val screen = model.screen
-    Column {
+    Column(Modifier.background(palette.background)) {
         Line()
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 6.dp, bottom = 8.dp).selectableGroup()) {
             Item("Home", Icons.Home, screen == Screen.Home, Modifier.weight(1f)) { model.go(Screen.Home) }

@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.R
 
-/** The colours from the app mock. A floor turns [hot] while it is asking for heat. */
+/** The colours of the app. [ground] is behind the house, and a room's walls go from [wallCool] to [wallWarm]. */
 @Immutable
 data class Palette(
     val background: Color,
@@ -38,6 +38,13 @@ data class Palette(
     val humidity: Color,
     val altDay: Color,
     val stripCool: Color,
+    val ground: Color,
+    val earth: Color,
+    val wallCool: Color,
+    val wallWarm: Color,
+    val frame: Color,
+    val boards: Color,
+    val radiator: Color,
 )
 
 val LightPalette = Palette(
@@ -55,6 +62,13 @@ val LightPalette = Palette(
     humidity = Color(0xFF7B4A92),
     altDay = Color(0xFFF3F3F5),
     stripCool = Color(0xFFCDB3DE),
+    ground = Color(0xFFF6C453),
+    earth = Color(0xFFE9A92B),
+    wallCool = Color(0xFFCFD6F4),
+    wallWarm = Color(0xFFFFD3BE),
+    frame = Color(0xFFFFFAFC),
+    boards = Color(0xFFA9805F),
+    radiator = Color(0xFFF7F3FA),
 )
 
 val DarkPalette = Palette(
@@ -72,6 +86,13 @@ val DarkPalette = Palette(
     humidity = Color(0xFFC08BD6),
     altDay = Color(0xFF251C2B),
     stripCool = Color(0xFF5A4369),
+    ground = Color(0xFF1B2440),
+    earth = Color(0xFF141A30),
+    wallCool = Color(0xFF343A63),
+    wallWarm = Color(0xFF6B3F3E),
+    frame = Color(0xFF241A2B),
+    boards = Color(0xFF6A4C39),
+    radiator = Color(0xFFA79DB3),
 )
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
