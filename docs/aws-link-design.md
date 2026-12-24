@@ -14,11 +14,13 @@ tested on real hardware.
   override that expires.
 - Settings and status are held in [AWS IoT Device Shadows][shadows], which are small JSON
   documents that stay available while the thermostat is offline.
-- Estimated AWS cost is about $0.12 a month for two thermostats.
+- The app can graph the last 48 hours of temperature and humidity for each floor. The
+  thermostat records them and uploads them as a third shadow, so no database is needed.
+- Estimated AWS cost is about $0.21 a month for two thermostats.
 
 ```mermaid
 flowchart LR
-    app[Android app] -- "HTTPS, Cognito sign-in" --> shadow[(Device Shadows<br/>settings + status)]
+    app[Android app] -- "HTTPS, Cognito sign-in" --> shadow[(Device Shadows<br/>settings, status, history)]
     esp[Thermostat] -- "outgoing MQTT over TLS,<br/>device certificate" --> shadow
     esp -- 433 MHz --> scr[Drayton SCR receiver]
     scr --> boiler[Boiler]
@@ -61,8 +63,8 @@ an [ENV III][env3] sensor into its Port C.
 - **No clash with the radios or the built-in chips.** The screen's touch panel, clock and
   power chips share a separate I2C bus on G11 and G12. The ESP32-S3 has
   [two I2C controllers][i2c], so the sensor gets its own.
-- **Accuracy:** the ENV III's SHT30 is typically within ±0.2 °C. Only its temperature
-  reading is needed.
+- **Accuracy:** the ENV III's SHT30 is typically within ±0.2 °C and ±2% relative
+  humidity. Heating decisions use only the temperature. Humidity is for display.
 - **Placement:** use the 20 cm cable to keep the sensor away from the case, because the
   screen and processor give off heat. Compare it with a room thermometer.
 - **Mounting:** the base comes with ears for fixing it to a wall.
@@ -94,13 +96,14 @@ one of its two signal wires.
 
 ## Settings and status format
 
-Each thermostat is one AWS IoT "thing", named `upstairs` or `downstairs`, with two named
+Each thermostat is one AWS IoT "thing", named `upstairs` or `downstairs`, with three named
 shadows:
 
 | Shadow | Written by | Contains |
 |---|---|---|
 | `settings` | App (`desired`), thermostat (`reported`) | Mode, schedule, override, fallback temperature |
-| `status` | Thermostat (`reported`) | Temperature, whether it is calling for heat, faults |
+| `status` | Thermostat (`reported`) | Current temperature and humidity, whether it is calling for heat, faults |
+| `history` | Thermostat (`reported`) | The last 48 hours of temperature and humidity |
 
 They are separate because every write raises a shadow's version number. The app uses that
 number to avoid overwriting someone else's change, and frequent status updates in the
@@ -164,6 +167,7 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
   "state": {
     "reported": {
       "temp": 193,
+      "humidity": 47,
       "target": 205,
       "source": "schedule",
       "calling": true,
@@ -176,6 +180,7 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
 }
 ```
 
+- `humidity` is a whole percentage.
 - `source` is `schedule`, `override`, `fallback`, `off` or `fault`.
 - `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
   so the app must not claim that the boiler is on.
@@ -188,10 +193,57 @@ AWS also describes a [connected flag][app-shadows] driven by a disconnect messag
 needs an extra rule, and AWS warns that those messages can arrive out of order. "Last seen"
 is simpler and also catches a thermostat that is connected but stuck.
 
+### History
+
+The other shadows hold only the current state, so past readings need their own. A
+shortened example, with three readings missing in the middle:
+
+```json
+{
+  "state": {
+    "reported": {
+      "schema": 1,
+      "start": 1798041600,
+      "step": 600,
+      "temp": "193,194,195,,,,188,189",
+      "humidity": "47,47,48,,,,52,52"
+    }
+  }
+}
+```
+
+- **Recording:** the thermostat averages its readings over each 10 minutes and keeps the
+  last 288 averages, which is 48 hours. `start` is the UTC time of the first one and
+  `step` is the gap in seconds, so each reading's time comes from its position.
+- **Uploading:** it sends the whole 48 hours every 10 minutes. As with the schedule, a
+  missed upload is put right by the next one.
+- **Gaps:** a missing reading is an empty place between commas. The lists are text because
+  AWS [doesn't allow empty values][document] in arrays. The app leaves a break in
+  the line and never draws across a gap.
+
+| Situation | Effect on the graph |
+|---|---|
+| Internet, AWS or Wi-Fi down for under 48 hours | No gap. The thermostat keeps recording and uploads everything when it reconnects. Until then the graph stops at the last upload. |
+| Offline for longer | The most recent 48 hours are kept. |
+| Restart | The thermostat reads its own history back from AWS and carries on, leaving a gap for the time it was off. |
+| Restart while offline | Readings since the last upload are lost, and show as a gap. |
+| Time unknown after a power cut | Readings are kept with the time since starting, and dated once the clock is set. |
+| Sensor fault | A gap until it is fixed. |
+
+**Drawing the graph:** the past comes from `history`. The future target, in grey, is worked
+out by the app from `settings`: the weekly schedule, any active override, and the mode. It
+needs no extra data. The past target isn't recorded, so the graph can't show what the
+setting used to be.
+
+**Keeping more than 48 hours:** a shadow has room for about a week at most. Months of history
+would need a database, such as DynamoDB fed by an AWS IoT rule. That can be added later
+without changing the other shadows.
+
 ### Size
 
 The example schedule above is well under 1 KB. A week with the maximum 70 entries, held
-in both `desired` and `reported`, is about 2.2 KB. The [limit][quotas] is 8 KB per shadow.
+in both `desired` and `reported`, is about 2.2 KB. A full 48 hours of
+history is about 2.1 KB. The [limit][quotas] is 8 KB per shadow.
 
 ## Keeping in step
 
@@ -294,7 +346,8 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
   the other.
 - A Cognito identity pool swaps that sign-in for temporary AWS credentials. Guest access
   is off.
-- Those credentials can only read and update the four named shadows. They cannot
+- Those credentials can read all six named shadows (three per thermostat) but update only
+  the two `settings` shadows. They cannot
   delete shadows, manage certificates or reach anything else in the account.
 - AWS says signed-in Cognito users need [two permissions][cognito-iot]: an IAM policy on
   the identity pool's role, and an IoT policy attached to each user's identity. Its
@@ -304,8 +357,9 @@ sends the correct state as soon as it has a temperature reading, or "off" if it 
 - People stay signed in for 30 days by default. [Cognito allows][refresh] up to 10 years.
   Suggested setting: 1 year.
 
-The app uses plain HTTPS requests: read on opening, every 10 seconds while the screen is
-showing, and every 2 seconds for a short time after a change. Live updates would need MQTT
+The app uses plain HTTPS requests. It reads settings and status on opening, every 10
+seconds while the screen is showing, and every 2 seconds for a short time after a change.
+It reads history on opening and every 10 minutes while the graph is showing. Live updates would need MQTT
 over WebSockets in the app, which can be added later without changing the format.
 
 ### Secrets
@@ -321,13 +375,19 @@ ignoring any free tier:
 | Item | Monthly use, two thermostats | Price per million | Cost |
 |---|---|---|---|
 | Connection | 86,400 minutes | $0.096 | $0.01 |
-| Messages | about 60,000 | $1.20 | $0.07 |
-| Shadow operations | about 25,000 | $1.50 | $0.04 |
+| Messages | about 86,000 | $1.20 | $0.10 |
+| Shadow operations | about 68,000 | $1.50 | $0.10 |
 | Cognito | 2 users | [free up to 10,000 users][cognito-price] | $0.00 |
-| **Total** | | | **about $0.12** |
+| **Total** | | | **about $0.21** |
 
-Usage is an estimate: about 20,000 status updates, each counted as three messages in case
-AWS bills its replies, plus 5,000 shadow operations for the app. A billing alert at
+Usage is an estimate:
+
+- **Status:** about 20,000 updates.
+- **History:** 8,640 uploads, each counted as four shadow operations because AWS
+  [bills shadows per 1 KB][iot-price]. This adds about $0.09 a month, including the app's reads.
+- **App:** 5,000 operations for settings and status, and 8,000 for history.
+
+Each update is counted as three messages, in case AWS bills its replies. A billing alert at
 a few dollars would catch a fault such as a reconnection loop.
 
 ## What gets built
@@ -352,7 +412,7 @@ Suggested order:
 
 Not covered yet: updating firmware over the internet, how Wi-Fi details are entered, the
 heating control method (such as how far the temperature may drift before switching), and
-temperature history.
+history beyond 48 hours.
 
 [shadows]: https://docs.aws.amazon.com/iot/latest/developerguide/iot-device-shadows.html
 [document]: https://docs.aws.amazon.com/iot/latest/developerguide/device-shadow-document.html
@@ -367,6 +427,7 @@ temperature history.
 [btc]: https://docs.m5stack.com/en/base/Base_BTC
 [stack]: https://docs.m5stack.com/en/compatible_stack?host=K128-SE
 [m5gfx]: https://github.com/m5stack/M5GFX/blob/0.3.2/src/M5GFX.cpp#L529-L553
+[iot-price]: https://aws.amazon.com/iot-core/pricing/
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
