@@ -1,0 +1,87 @@
+name: AWS
+
+on:
+  pull_request:
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  push:
+    branches: [main]
+    paths: ['infra/**', '.github/workflows/infra.yml']
+  # AWS is only ever touched when someone presses "Run workflow".
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Preview shows what would change. Deploy changes AWS.
+        type: choice
+        options: [preview, deploy]
+        default: preview
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run synth
+
+  aws:
+    name: ${{ inputs.action || 'deploy' }}
+    # AWS also refuses every branch except main. See infra/github/aws-access.yaml.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Never run two at once, and never stop one halfway.
+    concurrency:
+      group: aws
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # sign in to AWS without a stored key
+    defaults:
+      run:
+        working-directory: infra
+        shell: bash # stops if any command in a pipe fails
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-west-2
+          mask-aws-account-id: true
+
+      - name: Show what would change
+        run: npx cdk diff --method=template
+
+      - name: Deploy
+        if: inputs.action == 'deploy'
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        # These logs are public, so the stack's outputs are cut from the end. They are in the
+        # AWS console, under CloudFormation > Thermostat > Outputs.
+        run: |
+          options=(--require-approval never --progress events)
+          if [ -n "$ALERT_EMAIL" ]; then
+            options+=(--parameters "AlertEmail=$ALERT_EMAIL")
+          fi
+          npx cdk deploy "${options[@]}" 2>&1 | sed '/^Outputs:/,$d'
