@@ -83,8 +83,9 @@ Alternatives considered:
 - **Radios on Ports B and C, sensor on Port A:** this works on paper too, but the radio
   test's pins would have to change for no gain.
 
-**Parts for both thermostats:** 2 CoreS3 SE (Andy has one), 2 Base DIN, 2 ENV III,
-2 RF433T transmitters, 1 RF433R receiver and 1 Grove hub.
+**Parts to buy for both thermostats:** 2 CoreS3 SE, 2 Base DIN, 2 ENV III, 2 RF433T
+transmitters, 1 RF433R receiver and 1 Grove hub. Andy's existing CoreS3 SE is in use
+elsewhere, so it can be borrowed for testing but is not one of the two.
 
 The finished thermostat only needs the transmitter. The receiver is for the radio test
 and for reading the existing thermostats' IDs, so one receiver and one hub can be moved between the two.
