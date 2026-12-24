@@ -8,9 +8,10 @@ Written in Kotlin with Jetpack Compose. It needs Android 8 or later.
 
 ## What works
 
-- **Home:** each floor's temperature, humidity and target, with buttons to turn it up or down.
-- **Now:** the last 48 hours and the next 48 hours on one graph. Drag the plan to change it, for
-  one day or for every week.
+- **Home:** a drawing of the house, with each floor's temperature, humidity and target, and buttons to
+  turn it up or down. A floor's radiator glows red while its thermostat is asking for heat.
+- **Now:** the last 48 hours and the next 48 hours on one graph, under a strip of night and
+  day. Drag the plan to change it, for one day or for every week.
 - **Week:** the weekly schedule for each floor, day by day.
 - **Away:** one temperature on both floors until a chosen date and time.
 - **Heating off:** one switch for the whole house. The app then only monitors.

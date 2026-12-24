@@ -1,28 +1,28 @@
 package io.github.andymantell.thermostat.ui
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,12 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.data.HouseState
@@ -63,17 +64,33 @@ fun HomeScreen(model: AppViewModel, house: HouseState, views: Map<Floor, FloorVi
             Text("Away", Modifier.padding(start = 8.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        if (views.values.all { it.settings == null }) {
+    if (views.values.all { it.settings == null }) {
+        // Readings normally arrive at once, so only explain if they don't.
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(1500)
+            slow = true
+        }
+        if (slow || house.phoneOffline || house.unreadable) Column(Modifier.padding(horizontal = 16.dp)) {
             Note(
                 if (house.unreadable) "This app is out of date" else if (house.phoneOffline) "Your phone is offline" else "Getting the latest",
                 if (house.unreadable) "It can't read the thermostats' settings. The heating carries on by itself." else "Nothing has been received yet.",
             )
         }
-        HouseNotes(house, views.values.toList()) { turningOn = true }
-        if (anyOn) AwayBanner(model, house, views)
-        Roof()
-        for ((floor, view) in views) FloorCard(model, view, house.now, last = floor == Floor.Downstairs)
+        return
+    }
+    BoxWithConstraints {
+        // On a taller phone the graphs grow to fill the screen.
+        val spare = ((maxHeight - 690.dp) / 2).coerceIn(0.dp, 64.dp)
+        Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+            HouseNotes(house, views.values.toList()) { turningOn = true }
+            if (anyOn) AwayBanner(model, house, views)
+            Roof()
+            Column(Modifier.padding(horizontal = 8.dp).border(3.dp, palette.pen).padding(3.dp)) {
+                for (view in views.values) FloorOfHouse(model, view, house.now, 80.dp + spare)
+            }
+            Pavement()
+        }
     }
 
     if (goingAway) AwaySheet(house, views, close = { goingAway = false }, start = model::startAway)
@@ -164,77 +181,62 @@ private fun AwayBanner(model: AppViewModel, house: HouseState, views: Map<Floor,
         }
         Button(
             model::endAway, Modifier.heightIn(min = 48.dp), enabled = !house.phoneOffline,
-            colors = ButtonDefaults.buttonColors(Color.White, Color(0xFF43204F)),
+            colors = ButtonDefaults.buttonColors(Color.White, palette.roof),
         ) { Text("I'm back", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
+/** One floor of the house: its room, then its controls and graph. */
 @Composable
-private fun Roof() {
-    val colour = palette.roof
-    Canvas(Modifier.fillMaxWidth().height(46.dp)) {
-        drawPath(
-            Path().apply {
-                moveTo(0f, size.height)
-                lineTo(size.width / 2, 4.dp.toPx())
-                lineTo(size.width, size.height)
-                close()
-            },
-            colour,
-        )
-    }
-}
-
-@Composable
-private fun FloorCard(model: AppViewModel, view: FloorView, now: Long, last: Boolean) {
-    val fill by animateColorAsState(if (view.calling) palette.hot else palette.cool, label = "floor")
-    val ink = if (view.calling) Color.White else palette.ink
-    val soft = if (view.calling) Color.White else palette.soft
+private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphHeight: Dp) {
     val name = view.floor.label
-    CompositionLocalProvider(LocalContentColor provides ink) {
+    val reading = 140 * LocalDensity.current.fontScale
+    Column(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth()
-                .clip(if (last) RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp) else RoundedCornerShape(0.dp))
-                .background(fill).padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().room(view, now, reading)
+                .clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }
+                .heightIn(min = 146.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
         ) {
-            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(name, Modifier.padding(end = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (view.calling) Glyph(Icons.Flame, 20.dp)
-                        Small(view.activity, colour = soft)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(name, Modifier.padding(end = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (view.calling) Glyph(Icons.Flame, 19.dp)
                     Text(
-                        view.temp?.let(::exactDegrees) ?: "--",
-                        fontSize = 56.sp, lineHeight = 60.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.5).sp,
+                        view.activity, fontSize = 14.sp, lineHeight = 19.sp,
+                        fontWeight = if (view.calling) FontWeight.Bold else FontWeight.Medium,
                     )
-                    Humidity(view.humidity, onColour = true)
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(view.headline, fontWeight = FontWeight.SemiBold)
-                    Small(view.detail, colour = soft)
-                }
-                if (view.heatingOn) {
-                    RoundButton(Icons.Minus, "$name cooler", enabled = view.canChange, hot = view.calling) { model.nudge(view.floor, -5) }
-                    Spacer(Modifier.padding(4.dp))
-                    RoundButton(Icons.Plus, "$name warmer", enabled = view.canChange, hot = view.calling) { model.nudge(view.floor, 5) }
-                }
+            // The window and radiator are on the right.
+            Box(Modifier.padding(end = 86.dp)) {
+                Text(
+                    view.temp?.let(::exactDegrees) ?: "--", maxLines = 1, softWrap = false, letterSpacing = (-1.5).sp, lineHeight = 58.sp,
+                    fontWeight = FontWeight.Bold, autoSize = TextAutoSize.StepBased(20.sp, 54.sp, 1.sp),
+                )
             }
-            SyncLine(view)
-            MiniGraph(
-                view, now,
-                Modifier.padding(top = 12.dp)
-                    .clickable(onClickLabel = "Open the graph") { model.go(Screen.OneFloor(view.floor, FloorTab.Now, showGraph = true)) }
-                    .semantics { contentDescription = "$name graph" },
-            )
+            Humidity(view.humidity, onColour = true)
         }
-        if (!last) Spacer(Modifier.fillMaxWidth().height(6.dp).background(palette.roof))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Crossfade(view.headline, label = "headline") { Text(it, fontWeight = FontWeight.SemiBold) }
+                Small(view.detail)
+            }
+            if (view.heatingOn) {
+                RoundButton(Icons.Minus, "$name cooler", enabled = view.canChange) { model.nudge(view.floor, -5) }
+                Spacer(Modifier.padding(4.dp))
+                RoundButton(Icons.Plus, "$name warmer", enabled = view.canChange) { model.nudge(view.floor, 5) }
+            }
+        }
+        Box(Modifier.padding(horizontal = 10.dp)) { SyncLine(view) }
+        MiniGraph(
+            view, now,
+            Modifier.padding(top = 6.dp)
+                .clickable(onClickLabel = "Open the graph") { model.go(Screen.OneFloor(view.floor, FloorTab.Now, showGraph = true)) }
+                .semantics { contentDescription = "$name graph" },
+            graphHeight,
+        )
     }
 }
 

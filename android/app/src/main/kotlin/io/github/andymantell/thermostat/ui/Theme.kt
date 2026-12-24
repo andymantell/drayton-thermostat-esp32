@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.R
 
-/** The colours from the app mock. A floor turns [hot] while it is asking for heat. */
+/** The colours of the app, which looks like a pen drawing. A room's walls go from [wallCool] to [wallWarm]. */
 @Immutable
 data class Palette(
     val background: Color,
@@ -38,40 +38,49 @@ data class Palette(
     val humidity: Color,
     val altDay: Color,
     val stripCool: Color,
+    val pen: Color,
+    val wallCool: Color,
+    val wallWarm: Color,
 )
 
 val LightPalette = Palette(
     background = Color(0xFFFFFFFF),
-    ink = Color(0xFF24132D),
-    soft = Color(0xFF66556F),
-    cool = Color(0xFFE9DCF3),
-    line = Color(0xFFDCCFE5),
-    roof = Color(0xFF43204F),
+    ink = Color(0xFF1C2740),
+    soft = Color(0xFF56617A),
+    cool = Color(0xFFE6EBFB),
+    line = Color(0xFFD3DAEA),
+    roof = Color(0xFF22304A),
     hot = Color(0xFFC9360F),
     warning = Color(0xFFFFE2A8),
-    action = Color(0xFF43204F),
+    action = Color(0xFF22304A),
     onAction = Color(0xFFFFFFFF),
-    planned = Color(0xFF6F6675),
+    planned = Color(0xFF686E7A),
     humidity = Color(0xFF7B4A92),
     altDay = Color(0xFFF3F3F5),
-    stripCool = Color(0xFFCDB3DE),
+    stripCool = Color(0xFFB9C6EC),
+    pen = Color(0xFF22304A),
+    wallCool = Color(0xFFE6EBFB),
+    wallWarm = Color(0xFFFFE4D9),
 )
 
 val DarkPalette = Palette(
-    background = Color(0xFF18101D),
-    ink = Color(0xFFF5EDF8),
-    soft = Color(0xFFBFAECA),
-    cool = Color(0xFF3A2A46),
-    line = Color(0xFF46354F),
-    roof = Color(0xFF6A3D79),
+    background = Color(0xFF12182A),
+    ink = Color(0xFFEEF2FB),
+    soft = Color(0xFFAFB9D0),
+    cool = Color(0xFF28324E),
+    line = Color(0xFF37425F),
+    roof = Color(0xFF3A4A70),
     hot = Color(0xFFC23A14),
     warning = Color(0xFF5A3C00),
-    action = Color(0xFFE8C9F5),
-    onAction = Color(0xFF2D1238),
-    planned = Color(0xFFB3A8BA),
+    action = Color(0xFFC9D6F8),
+    onAction = Color(0xFF16203A),
+    planned = Color(0xFFAAB1C0),
     humidity = Color(0xFFC08BD6),
-    altDay = Color(0xFF251C2B),
-    stripCool = Color(0xFF5A4369),
+    altDay = Color(0xFF1B2236),
+    stripCool = Color(0xFF45527A),
+    pen = Color(0xFFC3CFEC),
+    wallCool = Color(0xFF202B4C),
+    wallWarm = Color(0xFF4A2E36),
 )
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
@@ -117,7 +126,7 @@ fun ThermostatTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable 
         surfaceContainerHighest = p.cool,
         outline = p.soft,
         outlineVariant = p.line,
-        inverseSurface = Color(0xFF2C1836),
+        inverseSurface = Color(0xFF22304A),
         inverseOnSurface = Color.White,
         inversePrimary = Color(0xFFFFC2AD),
     )

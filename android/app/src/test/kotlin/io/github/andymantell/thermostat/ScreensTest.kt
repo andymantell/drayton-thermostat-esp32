@@ -3,6 +3,7 @@ package io.github.andymantell.thermostat
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -114,6 +116,30 @@ class ScreensTest {
     fun `home shows both floors`() {
         rule.onNodeWithText("Then 16° at 22:30", useUnmergedTree = true).assertIsDisplayed()
         shoot("home")
+    }
+
+    /** How much glowing radiator there is in the top and bottom halves of the screen. */
+    private fun red(): Pair<Int, Int> {
+        rule.waitForIdle()
+        val image = rule.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+        fun count(rows: IntRange) = rows.step(2).sumOf { y ->
+            (0 until image.width step 2).count { x ->
+                val c = image.getPixel(x, y)
+                Color.red(c) > 220 && Color.green(c) < 100 && Color.blue(c) < 80
+            }
+        }
+        return count(0 until image.height / 2) to count(image.height / 2 until image.height)
+    }
+
+    @Test
+    fun `a radiator glows only while its floor asks for heat`() {
+        val (upstairs, downstairs) = red()
+        assertEquals(0, upstairs)
+        assertTrue("$downstairs red", downstairs > 300)
+        // Still switched on, and still colder than its target, but not asking.
+        play(Situation.SensorFault)
+        rule.mainClock.advanceTimeBy(1000)
+        assertEquals(0 to 0, red())
     }
 
     @Test
@@ -223,6 +249,14 @@ class ScreensTest {
     }
 
     @Test
+    fun `a day can be copied to other days`() {
+        rule.runOnIdle { model.go(Screen.OneDay(Floor.Downstairs, 3)) }
+        rule.onNodeWithText("Copy to days").performScrollTo().performClick()
+        rule.onNodeWithText("Sat").assertExists()
+        shoot("copy-sheet")
+    }
+
+    @Test
     fun `a clash with the other phone asks whose to keep`() {
         rule.runOnIdle { model.editDay(Floor.Downstairs, 3) { it.drop(1) } }
         play(Situation.EditedElsewhere)
@@ -242,6 +276,12 @@ class ScreensTest {
         tap("Away")
         rule.waitForIdle()
         shoot("away-sheet")
+        for ((row, name) in listOf("Back on" to "date-picker", "Heating back to normal from" to "time-picker")) {
+            rule.onNodeWithText(row).performClick()
+            rule.waitForIdle()
+            shoot(name)
+            rule.onAllNodesWithText("Cancel").onLast().performClick()
+        }
         tap("Start now")
         settle()
         for (floor in Floor.entries) assertEquals(150, sent(floor).away.target)

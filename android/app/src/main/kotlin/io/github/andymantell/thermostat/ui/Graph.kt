@@ -1,5 +1,10 @@
 package io.github.andymantell.thermostat.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -24,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +41,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -46,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -64,6 +73,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,7 +83,6 @@ import io.github.andymantell.thermostat.logic.canDrag
 import io.github.andymantell.thermostat.logic.epoch
 import io.github.andymantell.thermostat.logic.plan
 import io.github.andymantell.thermostat.logic.ukDate
-import io.github.andymantell.thermostat.logic.ukTime
 import io.github.andymantell.thermostat.model.Floor
 import io.github.andymantell.thermostat.model.Reading
 import io.github.andymantell.thermostat.model.Settings
@@ -87,15 +96,20 @@ import kotlinx.coroutines.launch
 private const val HOUR = 3600L
 private const val DP_PER_HOUR = 60f
 private const val DAY_ROW = 26f
-private const val TOP = 46f
-private const val BOTTOM = 206f
-private const val TIMES = 216f
-private const val TIMES_LOW = 245f
-private const val HUMID_TOP = 294f
-private const val HUMID_BOTTOM = 346f
-private const val AXIS = 356f
-private const val HEIGHT = 376f
+private const val SKY = 28f
+private const val SKY_HEIGHT = 16f
+private const val TOP = 62f
+private const val BOTTOM = 222f
+private const val TIMES = 232f
+private const val TIMES_LOW = 262f
+private const val BEDTIME = 276f
+private const val HUMID_TOP = 302f
+private const val HUMID_BOTTOM = 350f
+private const val AXIS = 354f
+private const val HEIGHT = 378f
 private const val Y_AXIS = 46f
+private const val SLOP = 6f
+private const val TIME_WIDTH = 44f
 
 /** Works in dp, with x from the left edge of the whole 96 hours. */
 private class Scale(val start: Long, val low: Int, val high: Int) {
@@ -104,6 +118,9 @@ private class Scale(val start: Long, val low: Int, val high: Int) {
     fun y(temp: Float) = BOTTOM - (temp - low) / (high - low) * (BOTTOM - TOP)
     fun humidityY(percent: Float) = HUMID_BOTTOM - (percent - 30) / 50 * (HUMID_BOTTOM - HUMID_TOP)
 }
+
+/** A point under the finger. [finger] is across the part of the graph that is on screen, in pixels. */
+private data class Held(val range: Pair<Int, Int>, val time: Boolean, val finger: Float, val moving: Boolean = false)
 
 private data class Handle(val point: Point?, val time: Boolean, val rect: Rect, val text: String, val planned: Planned) {
     val key get() = if (point == null) "override" else "${point.date}/${point.minute}/$time"
@@ -127,6 +144,15 @@ private fun lines(readings: List<Reading>, step: Long, value: (Reading) -> Int?)
     return lines
 }
 
+/** The readings since [from], carried on to now by the latest status. */
+private fun FloorView.readingsSince(from: Long, now: Long): List<Reading> {
+    val history = state.history ?: return emptyList()
+    val past = history.readings.filter { it.time in from..now }
+    val last = past.lastOrNull() ?: return past
+    val current = !stale && temp != null && last.temp != null && last.time < now && now - last.time <= history.step * 3 / 2
+    return if (current) past + Reading(now, temp, humidity) else past
+}
+
 private fun temperatureRange(values: List<Int>): Pair<Int, Int> =
     (if (values.any { it <= 100 }) 50 else 100) to (if (values.any { it >= 250 }) 300 else 250)
 
@@ -137,7 +163,7 @@ fun GraphSection(view: FloorView, now: Long, model: AppViewModel) {
     val draft = model.graph?.takeIf { it.floor == floor }
     val shown = draft?.edit?.preview ?: settings
     val history = view.state.history
-    val readings = history?.readings.orEmpty().filter { it.time > now - HORIZON }
+    val readings = view.readingsSince(now - HORIZON, now)
     val future = view.heatingOn
     val planned = view.planned(shown, now, now + HORIZON)
 
@@ -156,9 +182,15 @@ fun GraphSection(view: FloorView, now: Long, model: AppViewModel) {
         Arrangement.SpaceBetween, Alignment.CenterVertically,
     ) {
         Reading(view, looking, readings, planned, history?.step ?: 600, now, Modifier.weight(1f))
-        PlainButton("Back to now") {
-            looking = null
-            scope.launch { scroll.animateScrollTo(centre()) }
+        // Only offered once there is somewhere to come back from.
+        val elsewhere by remember(future) {
+            derivedStateOf { looking != null || (scroll.maxValue in 1..<Int.MAX_VALUE && abs(scroll.value - centre()) > 24 * density) }
+        }
+        AnimatedVisibility(elsewhere, enter = fadeIn(), exit = fadeOut()) {
+            PlainButton("Back to now") {
+                looking = null
+                scope.launch { scroll.animateScrollTo(centre()) }
+            }
         }
     }
 
@@ -253,8 +285,8 @@ private fun Graph(
     val floor = view.floor
 
     // While a point is being dragged, the scale stays still under the finger.
-    var held: Pair<Int, Int>? by remember { mutableStateOf(null) }
-    val range = held ?: temperatureRange(planned.map { it.temp } + readings.mapNotNull { it.temp })
+    var held: Held? by remember { mutableStateOf(null) }
+    val range = held?.range ?: temperatureRange(planned.map { it.temp } + readings.mapNotNull { it.temp })
     val scale = Scale(now - HORIZON, range.first, range.second)
     val hours = (HORIZON / HOUR).toInt() * if (view.heatingOn) 2 else 1
     val total = hours * DP_PER_HOUR + if (view.heatingOn) 0f else 36f
@@ -266,6 +298,25 @@ private fun Graph(
     val currentLook by rememberUpdatedState(look)
 
     val lines = remember(readings, step) { lines(readings, step) { it.temp } to lines(readings, step) { it.humidity } }
+
+    // Moves the held point to a place on the graph, in pixels. Set while a finger is down.
+    var dragTo: ((Offset) -> Unit)? by remember { mutableStateOf(null) }
+    var fingerY by remember { mutableStateOf(0f) }
+
+    // Holding a time near either edge scrolls the graph along with it.
+    LaunchedEffect(held?.time == true && held?.moving == true) {
+        val edge = 44 * density
+        while (held?.time == true) {
+            withFrameNanos {}
+            val x = held?.finger ?: break
+            val step = when {
+                x < edge + Y_AXIS * density -> -4 * density
+                x > scroll.viewportSize - edge -> 4 * density
+                else -> continue
+            }
+            if (scroll.dispatchRawDelta(step) != 0f) dragTo?.invoke(Offset(x + scroll.value, fingerY))
+        }
+    }
 
     Box(Modifier.fillMaxWidth().height(HEIGHT.dp)) {
         Box(Modifier.horizontalScroll(scroll)) {
@@ -285,29 +336,38 @@ private fun Graph(
                         down.consume()
                         var point = handle.point
                         point?.let { model.select(floor, it) }
-                        held = currentScale.low to currentScale.high
                         val scaleAtStart = currentScale
+                        held = Held(scaleAtStart.low to scaleAtStart.high, handle.time, down.position.x - scroll.value)
+                        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                        dragTo = drag@{ to ->
+                            val moved = (to - down.position) / density
+                            // The override only becomes part of the day once it really moves.
+                            val p = point ?: model.editOverride(floor) ?: return@drag
+                            if (handle.time) {
+                                val start = handle.planned.slot!!.entry.minute
+                                point = model.dragTime(floor, p, start + (moved.x / DP_PER_HOUR * 4).roundToInt() * 15)
+                            } else {
+                                point = p
+                                val perTenth = (BOTTOM - TOP) / (scaleAtStart.high - scaleAtStart.low)
+                                val temp = ((handle.planned.temp - moved.y / perTenth) / 5).roundToInt() * 5
+                                model.dragTemp(floor, p, temp.coerceIn(scaleAtStart.low, scaleAtStart.high))
+                            }
+                        }
                         try {
                             while (true) {
                                 val change = awaitPointerEvent(PointerEventPass.Main).changes.find { it.id == down.id } ?: break
                                 if (change.changedToUpIgnoreConsumed()) break
                                 change.consume()
                                 val moved = (change.position - down.position) / density
-                                // The override only becomes part of the day once it really moves.
-                                if (point == null && abs(moved.y) > 6) point = model.editOverride(floor)
-                                val p = point ?: continue
-                                if (handle.time) {
-                                    val start = handle.planned.slot!!.entry.minute
-                                    val minute = start + (moved.x / DP_PER_HOUR * 4).roundToInt() * 15
-                                    point = model.dragTime(floor, p, minute)
-                                } else {
-                                    val perTenth = (BOTTOM - TOP) / (scaleAtStart.high - scaleAtStart.low)
-                                    val temp = ((handle.planned.temp - moved.y / perTenth) / 5).roundToInt() * 5
-                                    model.dragTemp(floor, p, temp.coerceIn(scaleAtStart.low, scaleAtStart.high))
-                                }
+                                // A tap that wobbles a little only selects the point.
+                                val moving = held?.moving == true || abs(if (handle.time) moved.x else moved.y) > SLOP
+                                held = held?.copy(finger = change.position.x - scroll.value, moving = moving)
+                                fingerY = change.position.y
+                                if (moving) dragTo?.invoke(change.position)
                             }
                         } finally {
                             held = null
+                            dragTo = null
                         }
                     }
                 }.semantics {
@@ -319,20 +379,27 @@ private fun Graph(
                     drawBackground(scale, now, end, total, colours, measurer)
                     drawHistory(scale, lines.first, lines.second, colours)
                     drawPlan(scale, planned, colours, measurer, now)
-                    line(scale.x(now), 42f, scale.x(now), 352f, colours.ink, 2f)
-                    label("Now", scale.x(now), 38f, colours.ink, measurer, bold = true)
-                    if (looking != null) line(scale.x(looking), 42f, scale.x(looking), 352f, colours.ink, 1f, dash(4f, 3f))
+                    line(scale.x(now), SKY + SKY_HEIGHT, scale.x(now), HUMID_BOTTOM + 4, colours.ink, 1.5f)
+                    label("Now", scale.x(now), AXIS + 14, colours.ink, measurer, bold = true)
+                    lines.first.lastOrNull()?.lastOrNull()?.let { (time, temp) -> dot(scale.x(time), scale.y(temp.toFloat()), heatAt(temp), colours.background) }
+                    if (looking != null) line(scale.x(looking), SKY + SKY_HEIGHT, scale.x(looking), HUMID_BOTTOM + 4, colours.ink, 1f, dash(4f, 3f))
                 }
                 DayLabels(scale, now, end, total, scroll)
                 for (h in handles) key(h.key) {
-                    HandlePill(h, h.point != null && h.point == selected, floor, model)
+                    val chosen = h.point != null && h.point == selected
+                    HandlePill(h, chosen, chosen && held?.time == h.time, floor, model)
                 }
+                // A copy above the finger, which covers the point itself.
+                val lifted = held?.let { hold -> handles.find { it.point != null && it.point == selected && it.time == hold.time } }
+                if (lifted != null) Bubble(lifted)
             }
         }
         YAxis(scale)
     }
-    LaunchedEffect(selected, planned) {
-        if (held != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    // A tick for each step, like a dial.
+    val heldText = held?.let { hold -> handles.find { it.point == selected && it.time == hold.time }?.text }
+    LaunchedEffect(heldText) {
+        if (held?.moving == true) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
 }
 
@@ -357,10 +424,10 @@ private fun handles(settings: Settings, planned: List<Planned>, scale: Scale, no
         }
         // A start time can be dragged if it is still to come, and not hidden by an override or Away.
         if (p.slot != null && p.slot.at == p.start && p.start > now && settings.away.until <= p.start) {
-            val low = p.start - lastAt < 55 * 60 && !lastLow
+            val low = (p.start - lastAt) / 60 < TIME_WIDTH && !lastLow
             val y = if (low) TIMES_LOW else TIMES
             val x = scale.x(p.start)
-            add(Handle(point, true, Rect(x - 24, y, x + 24, y + 28), clockTime(p.start), p))
+            add(Handle(point, true, Rect(x - TIME_WIDTH / 2, y, x + TIME_WIDTH / 2, y + 28), clockTime(p.start), p))
             lastLow = low
             lastAt = p.start
         }
@@ -368,7 +435,21 @@ private fun handles(settings: Settings, planned: List<Planned>, scale: Scale, no
 }
 
 @Composable
-private fun HandlePill(handle: Handle, selected: Boolean, floor: Floor, model: AppViewModel) {
+private fun Bubble(handle: Handle) {
+    val r = handle.rect
+    val lift by animateFloatAsState(if (handle.time) 48f else 54f, label = "lift")
+    Box(
+        Modifier.offset { IntOffset(((r.center.x - 40) * density).roundToInt(), ((r.top - lift) * density).roundToInt()) }
+            .size(80.dp, 42.dp).shadow(6.dp, RoundedCornerShape(21.dp)).background(palette.action, RoundedCornerShape(21.dp))
+            .clearAndSetSemantics {},
+        Alignment.Center,
+    ) {
+        Text(handle.text, color = palette.onAction, fontSize = fixed(22), lineHeight = fixed(26), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun HandlePill(handle: Handle, selected: Boolean, held: Boolean, floor: Floor, model: AppViewModel) {
     val p = palette
     val r = handle.rect
     val shape = RoundedCornerShape(14.dp)
@@ -383,8 +464,9 @@ private fun HandlePill(handle: Handle, selected: Boolean, floor: Floor, model: A
         else -> p.background
     }
     val slot = handle.planned.slot
+    val scale by animateFloatAsState(if (held) 1.15f else 1f, spring(dampingRatio = 0.6f), label = "held")
     Box(
-        Modifier.offset(r.left.dp, r.top.dp).size(r.width.dp, r.height.dp)
+        Modifier.offset(r.left.dp, r.top.dp).size(r.width.dp, r.height.dp).scale(scale)
             .clip(shape).background(if (handle.time && !selected) p.planned else p.background)
             .padding(if (handle.time && !selected) 1.5.dp else 2.dp).clip(shape).background(fill)
             .clearAndSetSemantics {
@@ -480,13 +562,14 @@ private fun DrawScope.drawBackground(scale: Scale, now: Long, end: Long, total: 
         if (ChronoUnit.DAYS.between(ukDate(now), date) % 2 != 0L && right > left) {
             drawRect(colours.altDay, Offset(left * density, 0f), Size((right - left) * density, size.height))
         }
-        if (left > 0) line(left, DAY_ROW, left, 352f, colours.line)
+        if (left > 0) line(left, DAY_ROW, left, HUMID_BOTTOM + 4, colours.line)
     }
     for (temp in scale.low..scale.high step 50) line(0f, scale.y(temp.toFloat()), total, scale.y(temp.toFloat()), colours.line)
     line(0f, HUMID_BOTTOM, total, HUMID_BOTTOM, colours.line)
+    skyStrip(scale.start, end, 0f, total, SKY, SKY_HEIGHT, withSunAndMoon = true)
     for (date in dates(scale.start, end)) for (hour in 0..18 step 6) {
         val time = epoch(date, hour * 60)
-        if (time in scale.start + HOUR / 2..end - HOUR / 2) label("%02d:00".format(hour), scale.x(time), AXIS + 14, colours.soft, measurer)
+        if (time in scale.start + HOUR / 2..end - HOUR / 2 && abs(time - now) > HOUR * 3 / 4) label("%02d:00".format(hour), scale.x(time), AXIS + 14, colours.soft, measurer)
     }
 }
 
@@ -504,6 +587,9 @@ private fun DrawScope.drawHistory(scale: Scale, temps: List<List<Pair<Long, Int>
     for (line in humidities) drawPath(trace(line, scale::x, scale::humidityY), colours.humidity, style = Stroke(2 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
+/** What's planned is dotted, because it hasn't happened yet. */
+private fun DrawScope.dots() = Stroke(3 * density, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dash(0.1f, 6f))
+
 private fun DrawScope.steps(planned: List<Planned>, x: (Long) -> Float, y: (Float) -> Float) = Path().apply {
     planned.forEachIndexed { i, p ->
         val py = y(p.temp.toFloat()) * density
@@ -512,18 +598,30 @@ private fun DrawScope.steps(planned: List<Planned>, x: (Long) -> Float, y: (Floa
     }
 }
 
+private fun heatAt(temp: Int): Color {
+    val at = ((temp - 150) / 30f).coerceIn(0f, 2f)
+    return if (at < 1) lerp(HeatColours[0], HeatColours[1], at) else lerp(HeatColours[1], HeatColours[2], at - 1)
+}
+
+/** Where the temperature is now. */
+private fun DrawScope.dot(x: Float, y: Float, colour: Color, ring: Color) {
+    drawCircle(Color(0x66FFB45E), 13 * density, Offset(x * density, y * density))
+    drawCircle(ring, 7 * density, Offset(x * density, y * density))
+    drawCircle(colour, 4.5f * density, Offset(x * density, y * density))
+}
+
 private fun DrawScope.drawPlan(scale: Scale, planned: List<Planned>, colours: Palette, measurer: TextMeasurer, now: Long) {
     for (p in planned) {
         if (p.slot == null || p.start <= now || p.slot.at != p.start) continue
-        line(scale.x(p.start), scale.y(p.temp.toFloat()), scale.x(p.start), 280f, colours.planned, 1f, dash(2f, 4f))
-        if (p.slot.entry.bed) label("Bedtime", scale.x(p.start), 288f, colours.soft, measurer)
+        line(scale.x(p.start), scale.y(p.temp.toFloat()), scale.x(p.start), if (p.slot.entry.bed) BEDTIME - 12 else TIMES + 14, colours.planned, 1f, dash(2f, 4f))
+        if (p.slot.entry.bed) label("Bedtime", scale.x(p.start), BEDTIME, colours.soft, measurer)
     }
-    drawPath(steps(planned, scale::x, scale::y), colours.planned, style = Stroke(3 * density, join = StrokeJoin.Round))
+    drawPath(steps(planned, scale::x, scale::y), colours.planned, style = dots())
 }
 
 /** Three hours back and three ahead, for the home screen. With the heating off, six hours back. */
 @Composable
-fun MiniGraph(view: FloorView, now: Long, modifier: Modifier = Modifier) {
+fun MiniGraph(view: FloorView, now: Long, modifier: Modifier = Modifier, height: Dp = 84.dp) {
     val settings = view.settings
     val colours = palette
     val measurer = rememberTextMeasurer()
@@ -531,24 +629,28 @@ fun MiniGraph(view: FloorView, now: Long, modifier: Modifier = Modifier) {
     val to = if (view.heatingOn) now + 3 * HOUR else now
     val planned = settings?.let { view.planned(it, now, to) }.orEmpty()
     val history = view.state.history
-    val lines = lines(history?.readings.orEmpty().filter { it.time >= from }, history?.step ?: 600) { it.temp }
+    val lines = lines(view.readingsSince(from, now), history?.step ?: 600) { it.temp }
 
-    Canvas(modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp)).background(colours.background)) {
+    Canvas(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp)).background(colours.background)) {
         val all = planned.map { it.temp } + lines.flatten().map { it.second }
         val low = minOf(150, all.minOrNull() ?: 150) - 5
         val high = maxOf(210, all.maxOrNull() ?: 210) + 5
         val width = size.width / density
+        val floor = size.height / density - 26
+        val axis = floor + 19
         val x = { t: Long -> 10 + (t - from) / (to - from).toFloat() * (width - 20) }
-        val y = { v: Float -> 58 - (v - low) / (high - low) * 38 }
-        line(x(now), 8f, x(now), 62f, colours.ink, 1.5f)
+        val y = { v: Float -> floor - (v - low) / (high - low) * (floor - 32) }
+        skyStrip(from, to, 10f, width - 10, 7f, 6f, withSunAndMoon = false)
+        line(x(now), 13f, x(now), floor + 4, colours.ink, 1.5f)
         val heat = Brush.verticalGradient(HeatColours, startY = y(150f) * density, endY = y(210f) * density)
         for (l in lines) drawPath(trace(l, x, y), heat, style = Stroke(3 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(steps(planned, x, y), colours.planned, style = Stroke(3 * density, join = StrokeJoin.Round))
+        drawPath(steps(planned, x, y), colours.planned, style = dots())
         for (p in planned) {
             if (x(p.end) - x(p.start) > 42) label(degrees(p.temp), (x(p.start) + x(p.end)) / 2, y(p.temp.toFloat()) - 6, colours.soft, measurer)
         }
-        label(clockTime(from), 28f, 77f, colours.soft, measurer)
-        label("Now", if (view.heatingOn) x(now) else width - 24, 77f, colours.ink, measurer, bold = true)
-        if (view.heatingOn) label(clockTime(to), width - 28, 77f, colours.soft, measurer)
+        lines.lastOrNull()?.lastOrNull()?.let { (time, temp) -> dot(x(time), y(temp.toFloat()), heatAt(temp), colours.background) }
+        label(clockTime(from), 28f, axis, colours.soft, measurer)
+        label("Now", if (view.heatingOn) x(now) else width - 24, axis, colours.ink, measurer, bold = true)
+        if (view.heatingOn) label(clockTime(to), width - 28, axis, colours.soft, measurer)
     }
 }
