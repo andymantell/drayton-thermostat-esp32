@@ -83,7 +83,6 @@ import io.github.andymantell.thermostat.logic.canDrag
 import io.github.andymantell.thermostat.logic.epoch
 import io.github.andymantell.thermostat.logic.plan
 import io.github.andymantell.thermostat.logic.ukDate
-import io.github.andymantell.thermostat.logic.ukTime
 import io.github.andymantell.thermostat.model.Floor
 import io.github.andymantell.thermostat.model.Reading
 import io.github.andymantell.thermostat.model.Settings

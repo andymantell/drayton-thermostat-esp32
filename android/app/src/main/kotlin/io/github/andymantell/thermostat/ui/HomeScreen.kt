@@ -3,6 +3,7 @@ package io.github.andymantell.thermostat.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,9 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +23,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -79,7 +74,7 @@ fun HomeScreen(model: AppViewModel, house: HouseState, views: Map<Floor, FloorVi
         if (slow || house.phoneOffline || house.unreadable) Column(Modifier.padding(horizontal = 16.dp)) {
             Note(
                 if (house.unreadable) "This app is out of date" else if (house.phoneOffline) "Your phone is offline" else "Getting the latest",
-                if (house.unreadable) "It can't read the thermostats' settings. The heating carries on by itself." else "Nothing has been received yet.", fill = palette.background,
+                if (house.unreadable) "It can't read the thermostats' settings. The heating carries on by itself." else "Nothing has been received yet.",
             )
         }
         return
@@ -87,28 +82,14 @@ fun HomeScreen(model: AppViewModel, house: HouseState, views: Map<Floor, FloorVi
     BoxWithConstraints {
         // On a taller phone the graphs grow to fill the screen.
         val spare = ((maxHeight - 690.dp) / 2).coerceIn(0.dp, 64.dp)
-        val colours = palette
-        Column(Modifier.fillMaxSize().scrolls(rememberScrollState(), colours.ground)) {
-            Column(Modifier.padding(horizontal = 12.dp)) {
+        Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             HouseNotes(house, views.values.toList()) { turningOn = true }
             if (anyOn) AwayBanner(model, house, views)
+            Roof()
+            Column(Modifier.padding(horizontal = 8.dp).border(3.dp, palette.pen).padding(3.dp)) {
+                for (view in views.values) FloorOfHouse(model, view, house.now, 80.dp + spare)
             }
-            Column(
-                Modifier.fillMaxWidth().drawBehind {
-                    // The ground the house stands on, down to the bottom of the screen.
-                    val top = size.height - 44.dp.toPx()
-                    drawRect(colours.earth, Offset(0f, top), Size(size.width, size.height + 2000.dp.toPx()))
-                }.padding(horizontal = 12.dp).padding(bottom = 24.dp),
-            ) {
-                Roof()
-                Column(
-                    Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
-                        .background(colours.frame).padding(6.dp),
-                    Arrangement.spacedBy(8.dp),
-                ) {
-                    for (view in views.values) FloorOfHouse(model, view, house.now, 80.dp + spare)
-                }
-            }
+            Pavement()
         }
     }
 
@@ -125,10 +106,9 @@ fun TurnOn(close: () -> Unit, yes: () -> Unit) = Ask(
     yes()
 }
 
-/** Everything that needs attention, for the whole house or for one floor. The house's notes sit on a coloured ground. */
+/** Everything that needs attention, for the whole house or for one floor. */
 @Composable
 fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? = null) {
-    val fill = if (turnOn != null) palette.background else palette.warning
     val known = views.filter { it.settings != null }
     val off = known.filter { !it.heatingOn }
     if (off.isNotEmpty()) {
@@ -147,7 +127,7 @@ fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? 
         }
         Note(
             if (unconfirmed.isEmpty() && off.size == known.size) "Heating off" else "Turning heating off",
-            lines.joinToString("\n"), "Turn heating on".takeIf { turnOn != null }, !house.phoneOffline, fill, turnOn ?: {},
+            lines.joinToString("\n"), "Turn heating on".takeIf { turnOn != null }, !house.phoneOffline, turnOn ?: {},
         )
     }
     if (house.phoneOffline && known.isNotEmpty()) {
@@ -155,7 +135,6 @@ fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? 
             "Your phone is offline",
             house.updated?.let { "These readings are from ${whenText(it, house.now)}. " }.orEmpty() +
                 "You can make changes once you have a connection. The thermostats carry on by themselves.",
-            fill = fill,
         )
     }
     for (v in views.filter { it.offline }) {
@@ -166,7 +145,6 @@ fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? 
             } else {
                 "The reading shown is its last one, so it can't warn you if it gets cold."
             },
-            fill = fill,
         )
     }
     for (v in views.filter { it.sensorFault }) {
@@ -174,7 +152,6 @@ fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? 
             "${v.floor.label} can't read its temperature",
             (if (v.heatingOn) "It won't turn the heating on, even if it's freezing." else "It can't warn you if it gets cold.") +
                 " Check the sensor cable.",
-            fill = fill,
         )
     }
     val lost = views.filter { it.heatingOn && it.timeUnknown }
@@ -182,7 +159,6 @@ fun HouseNotes(house: HouseState, views: List<FloorView>, turnOn: (() -> Unit)? 
         Note(
             if (lost.size > 1) "The thermostats don't know the time" else "${lost[0].floor.label} doesn't know the time",
             "Holding the fallback temperature after a power cut. The schedule returns when the time arrives from the internet.",
-            fill = fill,
         )
     }
 }
@@ -205,7 +181,7 @@ private fun AwayBanner(model: AppViewModel, house: HouseState, views: Map<Floor,
         }
         Button(
             model::endAway, Modifier.heightIn(min = 48.dp), enabled = !house.phoneOffline,
-            colors = ButtonDefaults.buttonColors(Color.White, Color(0xFF43204F)),
+            colors = ButtonDefaults.buttonColors(Color.White, palette.roof),
         ) { Text("I'm back", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
@@ -217,7 +193,7 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
     val reading = 140 * LocalDensity.current.fontScale
     Column(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).room(view, now, reading)
+            Modifier.fillMaxWidth().room(view, now, reading)
                 .clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }
                 .heightIn(min = 146.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
         ) {
