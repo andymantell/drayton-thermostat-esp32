@@ -48,14 +48,16 @@ class FloorView(val floor: Floor, val state: FloorState, house: HouseState) {
     /** Whether the temperature can be changed from here. */
     val canChange: Boolean = settings != null && heatingOn && !phoneOffline && !sensorFault && !timeUnknown
 
-    val headline: String
+    /** Why the desired temperature is what it is, unless it simply comes from the schedule or this app. */
+    val reason: String?
         get() = when (target?.source) {
             null -> "Waiting for settings"
             Source.Off -> if (offUnconfirmed) "Turning off" else "Heating off"
             Source.Fault -> "No heating"
             Source.Fallback -> "Holding ${degrees(target.temp!!)}"
-            Source.Away -> "Away at ${degrees(target.temp!!)}"
-            else -> "Set to ${degrees(target.temp!!)}" + if (override?.by == Override.DEVICE) " on thermostat" else ""
+            Source.Away -> "Away"
+            Source.Override -> "Set on the thermostat".takeIf { override?.by == Override.DEVICE }
+            Source.Schedule, Source.Waiting -> null
         }
 
     val detail: String

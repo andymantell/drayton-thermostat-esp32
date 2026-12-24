@@ -11,13 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
@@ -36,12 +37,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.andymantell.thermostat.data.HouseState
 import io.github.andymantell.thermostat.model.Floor
@@ -82,7 +87,7 @@ fun HomeScreen(model: AppViewModel, house: HouseState, views: Map<Floor, FloorVi
     }
     BoxWithConstraints {
         // On a taller phone the graphs grow to fill the screen.
-        val spare = ((maxHeight - 690.dp) / 2).coerceIn(0.dp, 64.dp)
+        val spare = ((maxHeight - 730.dp) / 2).coerceIn(0.dp, 64.dp)
         Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             HouseNotes(house, views.values.toList()) { turningOn = true }
             if (anyOn) AwayBanner(model, house, views)
@@ -211,7 +216,7 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
         Column(
             Modifier.fillMaxWidth().room(view, now, reading)
                 .clickable(onClickLabel = "Open $name") { model.openFloor(view.floor) }
-                .heightIn(min = 146.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
+                .heightIn(min = 166.dp).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 20.dp),
         ) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 OneLine(name, 18, Modifier.padding(end = 12.dp), weight = FontWeight.Bold)
@@ -221,19 +226,16 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
                 }
             }
             // The window and radiator are on the right.
-            Box(Modifier.padding(end = 86.dp)) {
-                Text(
-                    view.temp?.let(::exactDegrees) ?: "--", maxLines = 1, softWrap = false, letterSpacing = (-1.5).sp, lineHeight = 58.sp,
-                    fontWeight = FontWeight.Bold, autoSize = TextAutoSize.StepBased(20.sp, 54.sp, 1.sp),
-                )
-            }
+            Temperatures(view, Modifier.padding(end = 80.dp, bottom = 6.dp))
             Humidity(view.humidity, onColour = true)
         }
+        // Always has room for two lines, so that the page doesn't move when the first one comes or goes.
+        val twoLines = with(LocalDensity.current) { 42.sp.toDp() }
         Row(
-            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, end = 4.dp).heightIn(min = maxOf(48.dp, twoLines)), Arrangement.SpaceBetween, Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Crossfade(view.headline, label = "headline") { OneLine(it, 16, weight = FontWeight.SemiBold) }
+                view.reason?.let { OneLine(it, 16, weight = FontWeight.SemiBold) }
                 SyncLine(view, view.detail)
             }
             if (view.heatingOn) {
@@ -249,6 +251,47 @@ private fun FloorOfHouse(model: AppViewModel, view: FloorView, now: Long, graphH
                 .semantics { contentDescription = "$name graph" },
             graphHeight,
         )
+    }
+}
+
+/** The room's temperature, and a smaller one for what it should be. */
+@Composable
+private fun Temperatures(view: FloorView, modifier: Modifier = Modifier) = BoxWithConstraints(
+    modifier.clearAndSetSemantics {
+        val current = view.temp?.let(::exactDegrees) ?: "unknown"
+        contentDescription = (if (view.stale) "Last reading " else "Current ") + current +
+            (view.target?.temp?.takeIf { view.heatingOn }?.let { ", desired ${degrees(it)}" }.orEmpty())
+    },
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    fun style(size: Float, weight: FontWeight) =
+        TextStyle(fontFamily = Figtree, fontSize = size.sp, fontWeight = weight, letterSpacing = (-0.02).em)
+
+    // Sized for the widest numbers, so that they don't change size from one reading to the next.
+    val room = constraints.maxWidth
+    val fit = remember(room, density) {
+        fun width(text: String, style: TextStyle) = measurer.measure(text, style).size.width
+        val widest = width("28.8°", style(50f, FontWeight.Bold)) + width("/28.5°", style(30f, FontWeight.SemiBold)) + with(density) { 26.dp.toPx() }
+        minOf(1f, room / widest)
+    }
+    val labels = with(density) { minOf(12.sp.toDp(), 14.dp).toSp() }
+
+    @Composable
+    fun RowScope.Number(text: String, label: String, style: TextStyle, colour: Color = LocalContentColor.current) =
+        Column(Modifier.alignByBaseline()) {
+            // The same depth below each baseline puts the labels in line.
+            val depth = with(density) { (50 * fit * 0.24f).sp.toDp() }
+            Text(text, Modifier.paddingFromBaseline(bottom = depth), colour, style = style, maxLines = 1, softWrap = false)
+            Text(label, fontSize = labels, lineHeight = 1.2.em, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        }
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Number(view.temp?.let(::exactDegrees) ?: "--", if (view.stale) "Last reading" else "Current", style(50 * fit, FontWeight.Bold))
+        val target = view.target?.temp?.takeIf { view.heatingOn }
+        if (target != null) {
+            Number("/", "", style(30 * fit, FontWeight.Normal), palette.soft)
+            Number(degrees(target), "Desired", style(30 * fit, FontWeight.SemiBold))
+        }
     }
 }
 
