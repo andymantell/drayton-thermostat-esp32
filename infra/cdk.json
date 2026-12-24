@@ -1,0 +1,10 @@
+{
+  "app": "tsx bin/thermostat.ts",
+  "context": {
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/customresources:installLatestAwsSdkDefault": false,
+    "@aws-cdk/aws-lambda:useCdkManagedLogGroup": true
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "thermostat-infra",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "synth": "cdk synth --quiet",
+    "add-person": "tsx scripts/add-person.ts",
+    "remove-person": "tsx scripts/remove-person.ts",
+    "setup-thermostat": "tsx scripts/setup-thermostat.ts"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
+    "google-auth-library": "^11.4.1"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1197.0",
+    "@aws-sdk/client-cognito-identity": "^3.1197.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1197.0",
+    "@aws-sdk/client-iot": "^3.1197.0",
+    "@aws-sdk/client-iot-data-plane": "^3.1197.0",
+    "@aws-sdk/client-ssm": "^3.1197.0",
+    "@peculiar/x509": "^3.1.0",
+    "@types/aws-lambda": "^8.10.166",
+    "@types/node": "^24.19.5",
+    "aws-cdk": "^2.1152.0",
+    "esbuild": "^0.28.2",
+    "reflect-metadata": "^0.2.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
