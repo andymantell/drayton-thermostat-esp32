@@ -11,7 +11,7 @@ tested on real hardware.
 - The thermostat keeps its own copy of the weekly schedule and makes every heating
   decision. AWS only passes on settings and status.
 - The app always sends the whole week, not patches. Short-term changes go in a separate
-  override that expires.
+  override that expires, and a change to one future date replaces that date only.
 - Settings and status are held in [AWS IoT Device Shadows][shadows], which are small JSON
   documents that stay available while the thermostat is offline.
 - The app can graph the last 48 hours of temperature and humidity for each floor. The
@@ -64,6 +64,7 @@ Defaults chosen for details Andy hasn't specified:
 | App and thermostat both make a change | The most recent one wins, even if the thermostat was offline. |
 | Master switch is off | The thermostat shows "Heating off" and its temperature buttons do nothing. Only the app can switch the heating back on. |
 | Who is notified of an override | Both phones, including the one that set it. |
+| One date is changed on the graph | No notification. Those are for overrides only. |
 | Bedtime is moved while an override is running | The override keeps its original end time. |
 
 ## Hardware
@@ -151,6 +152,9 @@ same shadow would cause false conflicts.
         [["08:00", 200], ["23:00", 160, "bed"]],
         [["08:00", 200], ["22:30", 160, "bed"]]
       ],
+      "dates": [
+        ["2026-12-31", [["08:00", 200], ["17:00", 210], ["23:45", 160, "bed"]]]
+      ],
       "override": { "target": 210, "until": 1798221600, "setAt": 1798214400, "by": "app" }
     }
   }
@@ -163,6 +167,7 @@ same shadow would cause false conflicts.
 | `mode` | `auto` follows the schedule. `off` never calls for heat. See [Master switch](#master-switch). |
 | `fallback` | Temperature to hold when the time is unknown. |
 | `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. `"bed"` marks a bedtime change, and a week needs at least one. |
+| `dates` | Up to seven replacement days, in date order. Each is a UK date and a list of entries like those in `week`. Empty if there are none. See [Changing one date](#changing-one-date). |
 | `override` | Hold `target` until `until`. `setAt` is when it was requested. `by` is `app` or `device`, so that the app can show where it was set. |
 
 - **Temperatures are whole tenths of a degree** (`205` is 20.5 °C). Decimals can be
@@ -174,6 +179,8 @@ same shadow would cause false conflicts.
 - **Bedtime is marked, not guessed.** The last change of the day isn't always bedtime, and
   a late one can fall after midnight, in the next day's list. The app marks the last
   change of each day by default, and people can move the marker.
+- **`dates` is also an array,** so removing a date changes the array and the thermostat is told.
+  Check early in the build that AWS keeps an empty array and reports it as a difference.
 - **An override is cancelled by setting `until` to 0, not by deleting it.** AWS leaves
   fields that exist only in `reported` out of the difference it sends, so the thermostat
   would not be told about a deletion.
@@ -259,8 +266,8 @@ shortened example, with three readings missing in the middle:
 | Sensor fault | A gap until it is fixed. |
 
 **Drawing the graph:** the past comes from `history`. The future target, in grey, is worked
-out by the app from `settings`: the weekly schedule, any active override, and the mode. It
-needs no extra data. The past target isn't recorded, so the graph can't show what the
+out by the app from `settings`: the weekly schedule, any replacement days, any active override,
+and the mode. It needs no extra data. The past target isn't recorded, so the graph can't show what the
 setting used to be.
 
 **Keeping more than 48 hours:** a shadow has room for about a week at most. Months of history
@@ -269,8 +276,8 @@ without changing the other shadows.
 
 ### Size
 
-The example schedule above is well under 1 KB. A week with the maximum 70 entries, held
-in both `desired` and `reported`, is about 2.3 KB. A full 48 hours of
+The example settings above are well under 1 KB. A week with the maximum 70 entries plus
+seven full replacement days, held in both `desired` and `reported`, is about 4.6 KB. A full 48 hours of
 history is about 2.1 KB. The [limit][quotas] is 8 KB per shadow.
 
 ## Keeping in step
@@ -295,10 +302,50 @@ the settings have changed since, AWS rejects the write with a [409 conflict][err
 app then reloads. If only the override had changed, it sends the edit again by itself.
 Otherwise it asks the person to try again.
 
+## Changing one date
+
+People can drag the future part of the graph to change temperatures. The app then asks
+whether the change is for "Just this once" or, for example, "Every Thursday".
+
+| Choice | What is stored |
+|---|---|
+| Every Thursday | The dragged change goes into Thursday in `week`. If that date had its own replacement day, it is removed. |
+| Just this once | A replacement day for that date goes into `dates`. `week` isn't touched. |
+
+An override can't do the second job, because it always starts straight away. A replacement
+day is a full copy of that day's entries with the change made, so a whole day can be
+reshaped at once.
+
+- **Which list applies:** the thermostat uses a date's replacement day if there is one, and
+  the weekday from `week` otherwise. The last temperature of a day still runs on
+  until the first entry of the next day.
+- **Changes that cross midnight** create a replacement day for each date they touch.
+- **Later weekly edits** don't alter a date that has already been replaced. The app marks
+  replaced days and offers to return them to normal.
+- **Bedtime:** the markers are copied with the day and move if their entry is dragged. A
+  temperature set on the thermostat lasts until the bedtime of the day that applies, so in
+  the example above it would last until 23:45 on 31 December.
+- **Expiry:** the thermostat ignores a date once it has passed. The app deletes it the next
+  time it saves, but not until the following day is over, because its last temperature may
+  still be running after midnight.
+
+**With an override:** a running override comes first, and the replacement day applies when it
+ends. If someone drags a part of today that a running override covers and picks "Just this
+once", the app writes what the graph shows, including the override's temperature, into
+today's replacement day and cancels the override in the same update. With "Every Thursday",
+only the dragged change is stored and the override carries on.
+
+**With an offline thermostat:** replacement days that it already has work without the
+internet. A new one waits in AWS, and the app shows it as "sent" until the thermostat
+confirms. If the date passes first, the change never happens.
+
+**With the master switch off:** replacement days are kept but do nothing. Any still in the
+future apply when the heating is switched back on.
+
 ## Changes made on the thermostat
 
 Buttons on the screen raise or lower the target in 0.5 °C steps, between 5 and 30 °C. This
-creates an override and never edits the weekly schedule.
+creates an override and never edits the weekly schedule or a replacement day.
 
 **How long it lasts:**
 
@@ -456,7 +503,7 @@ down this list and uses the first line that applies:
 3. No valid temperature reading: stop calling for heat and show a fault.
 4. Time unknown: hold the fallback temperature, or one just set on the screen.
 5. An override is active: hold its target.
-6. Otherwise: follow the schedule.
+6. Otherwise: follow the schedule, using the replacement day if today has one.
 
 | Situation | What happens |
 |---|---|
