@@ -216,6 +216,19 @@ app then reloads and asks the person to try again.
 change. It works offline. When the connection returns, the override with the later
 `setAt` wins, and the thermostat writes the winner to both `desired` and `reported`.
 
+## Screen
+
+- The screen turns off after 30 seconds without a touch. Heating, the radio and the AWS
+  connection carry on as normal.
+- A tap wakes it. That first tap only wakes the screen, so it can't change the
+  temperature by accident.
+- It also wakes by itself if a fault appears, then turns off again as usual. The fault
+  stays on display the next time it is woken, until it clears.
+
+M5Stack's display library [switches off the backlight's supply][m5gfx] at brightness 0, and the touch panel is a separate
+chip, so touch should keep working with the backlight off. This has not been tried on the
+hardware. A dark screen should also put less heat near the sensor.
+
 ## Behaviour offline and after a restart
 
 The latest valid settings are saved in flash whenever they change. The thermostat works
@@ -353,6 +366,7 @@ temperature history.
 [bottom3]: https://docs.m5stack.com/en/base/Base_M5GO_Bottom3
 [btc]: https://docs.m5stack.com/en/base/Base_BTC
 [stack]: https://docs.m5stack.com/en/compatible_stack?host=K128-SE
+[m5gfx]: https://github.com/m5stack/M5GFX/blob/0.3.2/src/M5GFX.cpp#L529-L553
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
