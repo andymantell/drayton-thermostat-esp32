@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.andymantell.thermostat.data.HouseState
 import io.github.andymantell.thermostat.logic.changedDates
@@ -42,6 +42,7 @@ import io.github.andymantell.thermostat.logic.nextBedtime
 import io.github.andymantell.thermostat.logic.nextChange
 import io.github.andymantell.thermostat.logic.ukDate
 import io.github.andymantell.thermostat.logic.ukTime
+import io.github.andymantell.thermostat.model.Override
 import io.github.andymantell.thermostat.model.Source
 
 @Composable
@@ -108,23 +109,23 @@ private fun Hero(model: AppViewModel, view: FloorView) {
                 Humidity(view.humidity)
                 return@Column
             }
-            Text("$reading · ${view.activity}", textAlign = TextAlign.Center)
+            OneLine("$reading · ${view.activity}", 16)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 RoundButton(Icons.Minus, "$name cooler", 60.dp, view.canChange) { model.nudge(view.floor, -5) }
                 Rolling(view.target?.temp, Modifier.weight(1f).padding(horizontal = 8.dp)) { Big(it) }
                 RoundButton(Icons.Plus, "$name warmer", 60.dp, view.canChange) { model.nudge(view.floor, 5) }
             }
-            Text(
+            SyncLine(
+                view,
                 when (view.target?.source) {
                     Source.Schedule -> "From the schedule"
-                    Source.Override -> view.detail
+                    Source.Override -> if (view.override?.by == Override.DEVICE) "Set on the thermostat. ${view.detail}" else view.detail
                     Source.Away -> "Away. ${view.detail}"
                     Source.Fallback -> "Fallback temperature"
                     else -> "Not heating"
                 },
-                textAlign = TextAlign.Center,
+                16, LocalContentColor.current, Alignment.Center,
             )
-            SyncLine(view)
         }
         Skirting(view)
     }
@@ -190,7 +191,7 @@ private fun ThermostatTab(model: AppViewModel, house: HouseState, view: FloorVie
             Section("Fallback temperature")
             Small("Held when the thermostat doesn't know the time, such as after a power cut with no internet.")
             Stepper(settings.fallback, "fallback", !house.phoneOffline) { model.setFallback(view.floor, it) }
-            Box { SyncLine(view) }
+            SyncLine(view, "")
         }
     }
 }

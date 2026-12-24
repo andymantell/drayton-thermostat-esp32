@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -114,6 +116,18 @@ fun Section(title: String, modifier: Modifier = Modifier.padding(top = 28.dp, bo
 @Composable
 fun Small(text: String, modifier: Modifier = Modifier, colour: Color = palette.soft) =
     Text(text, modifier, colour, fontSize = 14.sp, lineHeight = 19.sp)
+
+/** One line that is always the same height, for words that change while the page is being used. */
+@Composable
+fun OneLine(
+    text: String, size: Int, modifier: Modifier = Modifier, colour: Color = LocalContentColor.current,
+    weight: FontWeight = FontWeight.Normal, align: Alignment = Alignment.CenterStart,
+) = Box(modifier.height(with(LocalDensity.current) { (size * 1.36f).sp.toDp() }), align) {
+    Text(
+        text, color = colour, maxLines = 1, softWrap = false, fontWeight = weight,
+        lineHeight = 1.3.em, autoSize = TextAutoSize.StepBased(8.sp, size.sp, 0.5.sp),
+    )
+}
 
 /** One line that shrinks to fit, for places that can't grow with a large text setting. */
 @Composable
