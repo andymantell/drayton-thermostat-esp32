@@ -2,7 +2,6 @@ package io.github.andymantell.thermostat.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +61,7 @@ private fun nowOn(day: Int, house: HouseState): Int? =
 @Composable
 fun WeekTab(model: AppViewModel, house: HouseState, view: FloorView) {
     val week = model.week(view.floor) ?: return
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Small(
             if (view.heatingOn) {
                 "${view.floor.label} repeats this every week. For a change on just one day, use Now."
@@ -81,7 +79,7 @@ fun WeekTab(model: AppViewModel, house: HouseState, view: FloorView) {
             ) {
                 Fitted(
                     shortDayName(day), 16,
-                    Modifier.width(42.dp).then(if (minute != null) Modifier.border(1.5.dp, palette.ink, RoundedCornerShape(12.dp)) else Modifier),
+                    Modifier.width(42.dp).then(if (minute != null) Modifier.background(palette.cool, RoundedCornerShape(12.dp)).padding(vertical = 3.dp) else Modifier),
                 )
                 Strip(week, day, minute, Modifier.weight(1f).height(34.dp), labels = false)
                 Glyph(Icons.Right, 18.dp)
@@ -143,7 +141,7 @@ fun DayScreen(model: AppViewModel, house: HouseState, floor: Floor, day: Int) {
     var copying by remember(floor, day) { mutableStateOf(false) }
 
     Header(dayName(day), onBack = { model.go(Screen.OneFloor(floor, FloorTab.Week)) }) { Small(floor.label) }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(2.dp)) {
             for (d in 0..6) {
                 val selected = d == day

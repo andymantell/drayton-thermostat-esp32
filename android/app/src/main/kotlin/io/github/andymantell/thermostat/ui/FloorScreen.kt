@@ -1,6 +1,12 @@
 package io.github.andymantell.thermostat.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,19 +14,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,9 +52,14 @@ fun FloorScreen(model: AppViewModel, house: HouseState, view: FloorView, screen:
     val floor = view.floor
     Header(floor.label)
     Segments(FloorTab.entries, screen.tab, { it.label }) { model.go(Screen.OneFloor(floor, it)) }
-    // Each floor and tab keeps its own scroll position.
-    key(floor, screen.tab) {
-        when (screen.tab) {
+    AnimatedContent(
+        screen.tab, Modifier.fillMaxSize(), label = "tab", contentAlignment = Alignment.TopCenter,
+        transitionSpec = {
+            val side = if (targetState > initialState) 1 else -1
+            (slideInHorizontally { side * it / 8 } + fadeIn(tween(200, 60))) togetherWith fadeOut(tween(90))
+        },
+    ) { tab ->
+        when (tab) {
             FloorTab.Now -> NowTab(model, house, view, screen.showGraph)
             FloorTab.Week -> WeekTab(model, house, view)
             FloorTab.Thermostat -> ThermostatTab(model, house, view)
@@ -63,7 +73,7 @@ private fun NowTab(model: AppViewModel, house: HouseState, view: FloorView, show
     var graphAt by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(showGraph, graphAt != null) { if (showGraph) graphAt?.let { scroll.scrollTo(it) } }
 
-    Column(Modifier.verticalScroll(scroll).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(scroll).padding(bottom = 24.dp)) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             HouseNotes(house, listOf(view))
             Hero(model, view)
@@ -105,7 +115,7 @@ private fun Hero(model: AppViewModel, view: FloorView) {
             Text("$reading · ${view.activity}", textAlign = TextAlign.Center)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 RoundButton(Icons.Minus, "$name cooler", 60.dp, view.canChange, view.calling) { model.nudge(view.floor, -5) }
-                Big(view.target?.temp?.let(::degrees) ?: "--", Modifier.weight(1f).padding(horizontal = 8.dp))
+                Rolling(view.target?.temp, Modifier.weight(1f).padding(horizontal = 8.dp)) { Big(it) }
                 RoundButton(Icons.Plus, "$name warmer", 60.dp, view.canChange, view.calling) { model.nudge(view.floor, 5) }
             }
             Text(
@@ -163,10 +173,10 @@ private fun KeepUntil(model: AppViewModel, house: HouseState, view: FloorView) {
 @Composable
 private fun ThermostatTab(model: AppViewModel, house: HouseState, view: FloorView) {
     val status = view.state.status?.status
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.scrolls(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         HouseNotes(house, listOf(view))
         Section("${view.floor.label} thermostat", Modifier.padding(bottom = 8.dp))
-        Fact("Last seen", view.lastSeen?.let { agoText(it, house.now) } ?: "Never")
+        Fact("Last seen", view.lastSeen?.let { agoText(it, house.now) } ?.replaceFirstChar(Char::uppercase) ?: "Never")
         Fact("Temperature", view.temp?.let(::exactDegrees) ?: "No reading")
         Fact("Humidity") { Humidity(view.humidity, short = true) }
         Fact("Wi-Fi signal", when (val r = status?.rssi ?: 0) {

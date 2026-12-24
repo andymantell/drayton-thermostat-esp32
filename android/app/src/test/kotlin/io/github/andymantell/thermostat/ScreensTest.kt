@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -223,6 +224,14 @@ class ScreensTest {
     }
 
     @Test
+    fun `a day can be copied to other days`() {
+        rule.runOnIdle { model.go(Screen.OneDay(Floor.Downstairs, 3)) }
+        rule.onNodeWithText("Copy to days").performScrollTo().performClick()
+        rule.onNodeWithText("Sat").assertExists()
+        shoot("copy-sheet")
+    }
+
+    @Test
     fun `a clash with the other phone asks whose to keep`() {
         rule.runOnIdle { model.editDay(Floor.Downstairs, 3) { it.drop(1) } }
         play(Situation.EditedElsewhere)
@@ -242,6 +251,12 @@ class ScreensTest {
         tap("Away")
         rule.waitForIdle()
         shoot("away-sheet")
+        for ((row, name) in listOf("Back on" to "date-picker", "Heating back to normal from" to "time-picker")) {
+            rule.onNodeWithText(row).performClick()
+            rule.waitForIdle()
+            shoot(name)
+            rule.onAllNodesWithText("Cancel").onLast().performClick()
+        }
         tap("Start now")
         settle()
         for (floor in Floor.entries) assertEquals(150, sent(floor).away.target)
