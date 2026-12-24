@@ -47,8 +47,11 @@ The CoreS3 SE's [documentation][cores3se] lists no temperature sensor. Its only 
 socket, Port A, has two signal wires, and the radios use both: G2 to transmit and G1 to
 receive. An I2C sensor also needs two, so it can't join them on the hub.
 
-**Recommendation:** add an M5Stack [Base DIN][base-din] to each thermostat and plug an
-[ENV III][env3] sensor into its Port C.
+M5Stack units stack through the M5-Bus connector underneath, which brings out more pins.
+A base stacked there adds two more Grove sockets, Port B and Port C.
+
+**Recommendation:** stack an M5Stack [Base DIN][base-din] under each thermostat and plug
+an [ENV III][env3] sensor into its Port C.
 
 | Socket | Used for | Yellow wire | White wire |
 |---|---|---|---|
@@ -67,9 +70,19 @@ receive. An I2C sensor also needs two, so it can't join them on the hub.
 - **Battery:** the base also has a 500 mAh battery, which could keep the thermostat and
   its clock running through a short power cut. How long it lasts is unknown.
 
-The Pi Hut [suggests this base][pihut-se] for the CoreS3 SE. M5Stack's pin table for the
-base covers the CoreS3, and the SE's own table puts the same pins in the same positions.
-The combination has not been tried, so test one before buying the second.
+M5Stack's [Stack Compatibility tool][stack] offers this base for the CoreS3 SE and flags no
+conflict, and The Pi Hut [suggests it][pihut-se] too. The combination has not been tried
+here, so test one before buying the second.
+
+Alternatives considered:
+
+- **[M5GO Bottom3][bottom3]:** the same tool also offers it for the SE. It has the same two
+  sockets on the same pins and the same size battery, but adds lights, an infrared
+  transmitter and a magnetic charging connector instead of wall-mounting ears.
+- **[Base BTC][btc]:** this has the sensor built in, but the tool does not offer it for
+  the SE. It would also keep the sensor close to the warm electronics.
+- **Radios on Ports B and C, sensor on Port A:** this works on paper too, but the radio
+  test's pins would have to change for no gain.
 
 The finished thermostat only needs the transmitter. The receiver is for the radio test
 and for reading the existing thermostats' IDs, so the second floor may not need its own.
@@ -235,7 +248,9 @@ calling for heat, it can't send "off".
 The author of [drayton_controller][tul] reports that their SCR switches off when messages
 stop, but gives no time, and Drayton's guide doesn't mention it. **Measure this on
 Andy's own receivers before the system runs unattended.** The README in the [radio test pull request][fw]
-describes a test. If the SCR doesn't switch off by itself, the design needs an independent
+describes a test. A simpler one needs no new parts: with the heating on, take the
+batteries out of the existing thermostat and time how long the receiver stays on. If the
+SCR doesn't switch off by itself, the design needs an independent
 way to cut the call for heat.
 
 In either case, a hardware watchdog restarts the thermostat if its software hangs. It then
@@ -332,6 +347,9 @@ temperature history.
 [cores3se]: https://docs.m5stack.com/en/core/CoreS3-SE
 [base-din]: https://docs.m5stack.com/en/base/Base_DIN
 [pihut-se]: https://thepihut.com/products/m5stack-cores3-se-iot-controller-without-battery-bottom
+[bottom3]: https://docs.m5stack.com/en/base/Base_M5GO_Bottom3
+[btc]: https://docs.m5stack.com/en/base/Base_BTC
+[stack]: https://docs.m5stack.com/en/compatible_stack?host=K128-SE
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html
 [tul]: https://github.com/tul/drayton_controller
