@@ -19,7 +19,7 @@ Core. Nothing has been deployed or tested on real hardware. The AWS part is writ
 - One master switch stops both thermostats from ever calling for heat, and they carry on as
   temperature monitors.
 - Both phones are notified of an override, with a button to go back to the schedule. This
-  uses Google's free push service.
+  uses web push, which Google delivers free and without a Firebase project.
 - Estimated AWS cost is about $0.22 a month for two thermostats.
 
 ```mermaid
@@ -472,17 +472,19 @@ one notification per floor, and a further change updates it without another soun
 ```mermaid
 flowchart LR
     t[Thermostat reports<br/>its override] --> s[(settings shadow)]
-    s --> rule[AWS IoT rule] --> fn[Lambda function] --> fcm[Firebase Cloud<br/>Messaging] --> p[Both phones]
+    s --> rule[AWS IoT rule] --> fn[Lambda function] --> push[Google's<br/>push servers] --> p[Both phones]
     p -- Back to schedule --> s
 ```
 
 **Reaching a closed app:** Android apps can't hold their own connection open when closed,
-so this uses Google's push service, Firebase Cloud Messaging (FCM).
+so messages go through the connection that Google Play services already keeps open. They are sent
+as web push, the standard that websites use. AWS signs each message with its own key pair, so
+there is no Firebase project, Google account or Google key to manage.
 
 1. The thermostat writes its override to `reported`, whether it was set on its screen or in
    the app. Both cases take the same route from here.
 2. An AWS IoT rule passes the change to a small Lambda function.
-3. The function sends a high-priority message to each phone. FCM [tries to deliver
+3. The function sends a high-priority message to each phone. Google [tries to deliver
    these immediately][fcm-priority], even if the phone is asleep.
 4. The app builds the notification itself, because it needs the button and the end time.
 
@@ -511,21 +513,27 @@ screen is always the reference.
 
 **Setup it needs:**
 
-- A free Firebase project, which needs a Google account but [no payment card][firebase-price].
-- A Google service key, so that the function can send messages. It is kept encrypted in AWS
-  Systems Manager Parameter Store and never in this repository.
+- A key pair for signing messages, made by a script. The private key is kept encrypted in AWS
+  Systems Manager Parameter Store and never in this repository. The app contains the public key.
+- The [UnifiedPush][unifiedpush] library in the app, which gets the phone's address from Google
+  Play services using that public key.
 - Permission on each phone: Android 13 and later [ask before showing
   notifications][notif-permission].
-- A list of the two phones. Each app registers its Firebase Installation ID in a shadow
+- A list of the two phones. Each app registers its address and encryption keys in a shadow
   named `phones`, on a third "thing" named `household`, along with the person's Cognito
-  identity ID: `reported.phones.{installation ID}` is `{"identityId": "..."}`. The script
-  that removes a person's login uses it to remove their phones too.
+  identity ID. The script that removes a person's login uses that ID to remove their phones too.
+  The format is in the [infrastructure README](../infra/README.md#registering-a-phone).
 
-The floor, temperature and end time in each message pass through Google.
+Google delivers the messages but can't read them, because each is encrypted for one phone.
 
-Amazon SNS can also send to FCM, but [its setup][sns-token] uses FCM device tokens. Google
-has [deprecated the token functions][fcm-fid] in favour of installation IDs, so the function calls FCM
-directly.
+**Tested** on Andy's phone (Android 17) on 24 December 2026, with a small separate app and no
+Firebase project. Three messages each arrived within 0.3 seconds, two of them with the screen
+off. The phone was not in Android's deepest sleep for any of them, so that is still to be seen.
+
+**The risk:** Google documents web push without a Firebase project for websites, not for Android
+apps, so it could stop working. The fallback is Firebase Cloud Messaging with a free Firebase
+project. That would change how the app registers and how the function sends, but nothing else.
+Amazon SNS doesn't avoid this, because it also [needs a Firebase project][sns-fcm] for Android.
 
 ## Cold warnings
 
@@ -533,7 +541,7 @@ With the heating switched off, both phones get a warning if a room drops below 1
 "Downstairs is 9.8 °C and the heating is off." Tapping it opens the app, where the heating can
 be switched on. Nothing heats automatically.
 
-It uses the same route as the override notifications: IoT rule, Lambda function, FCM. It has
+It uses the same route as the override notifications: IoT rule, Lambda function, web push. It has
 its own Android notification category, so that it can have a different sound.
 
 - **When it is sent:** the thermostat decides. After 10 minutes below 10 °C with its mode
@@ -675,7 +683,7 @@ over WebSockets in the app, which can be added later without changing the format
 
 ### Secrets
 
-This repository is public. Certificates, private keys, the Google service key and
+This repository is public. Certificates, private keys and
 Wi-Fi details must never be committed. The setup script should write them only to a folder listed in `.gitignore`.
 
 ## Cost
@@ -688,7 +696,7 @@ ignoring any free tier:
 | Connection | 86,400 minutes | $0.096 | $0.01 |
 | Messages | about 86,000 | $1.20 | $0.10 |
 | Shadow operations | about 68,000 | $1.50 | $0.10 |
-| Notifications | see below | [FCM][firebase-price], [stored key][ssm-price] and [hourly timer][eb-price] free; IoT rule $0.18, Lambda $0.20 | $0.01 |
+| Notifications | see below | Web push, [stored key][ssm-price] and [hourly timer][eb-price] free; IoT rule $0.18, Lambda $0.20 | $0.01 |
 | Cognito | 2 users | [free up to 10,000 users][cognito-price] | $0.00 |
 | **Total** | | | **about $0.22** |
 
@@ -743,12 +751,11 @@ history beyond 48 hours.
 [m5gfx]: https://github.com/m5stack/M5GFX/blob/0.3.2/src/M5GFX.cpp#L529-L553
 [iot-price]: https://aws.amazon.com/iot-core/pricing/
 [fcm-priority]: https://firebase.google.com/docs/cloud-messaging/android-message-priority
-[fcm-fid]: https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids
-[firebase-price]: https://firebase.google.com/pricing
+[unifiedpush]: https://unifiedpush.org/kdoc/embedded_fcm_distributor/
 [ssm-price]: https://aws.amazon.com/systems-manager/pricing/
 [notif-timeout]: https://developer.android.com/reference/android/app/Notification.Builder#setTimeoutAfter(long)
 [notif-permission]: https://developer.android.com/develop/ui/views/notifications/notification-permission
-[sns-token]: https://docs.aws.amazon.com/sns/latest/dg/mobile-push-send-devicetoken.html
+[sns-fcm]: https://docs.aws.amazon.com/sns/latest/dg/sns-fcm-authentication-methods.html
 [eb-price]: https://aws.amazon.com/eventbridge/pricing/
 [env3]: https://docs.m5stack.com/en/unit/envIII
 [i2c]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2c.html

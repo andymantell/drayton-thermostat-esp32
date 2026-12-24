@@ -17,5 +17,5 @@ export const PHONES_SHADOW = 'phones';
 /** Fault messages already sent. Written by the notification function. */
 export const ALERTS_SHADOW = 'alerts';
 
-/** Where Andy stores the Google service key. Not created by the stack: see README. */
-export const FIREBASE_KEY_PARAMETER = '/thermostat/firebase-service-account';
+/** The key pair that signs notifications. Made by scripts/setup-push.ts, not by the stack. */
+export const PUSH_KEYS_PARAMETER = '/thermostat/web-push-keys';

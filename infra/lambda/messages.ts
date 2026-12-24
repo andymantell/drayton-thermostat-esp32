@@ -30,7 +30,7 @@ export interface Alerts {
   offline?: number;
 }
 
-/** FCM only carries strings. */
+/** Sent to the phone as JSON. Every value is a string. */
 export type Data = Record<string, string>;
 
 export interface Message {
