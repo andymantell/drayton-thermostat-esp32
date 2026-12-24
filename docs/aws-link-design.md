@@ -31,12 +31,11 @@ Agreed by Andy on 24 December 2026:
 - One thermostat per floor, each with its own CoreS3 SE.
 - 16 °C is held when the time is unknown.
 - Two people use the app, on two Android phones, each with their own login.
+- All the parts are bought in one go. See [Hardware](#hardware).
 - Andy's existing AWS account, in the London region (`eu-west-2`).
 
 Still to settle:
 
-- **The parts for the temperature sensor.** See the recommendation in
-  [Hardware](#hardware).
 - **What the SCR does when messages stop.** This needs a test on the real receivers, and
   the result can change the design. See
   [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
@@ -72,7 +71,7 @@ an [ENV III][env3] sensor into its Port C.
 
 M5Stack's [Stack Compatibility tool][stack] offers this base for the CoreS3 SE and flags no
 conflict, and The Pi Hut [suggests it][pihut-se] too. The combination has not been tried
-here, so test one before buying the second.
+here.
 
 Alternatives considered:
 
@@ -84,8 +83,11 @@ Alternatives considered:
 - **Radios on Ports B and C, sensor on Port A:** this works on paper too, but the radio
   test's pins would have to change for no gain.
 
+**Parts for both thermostats:** 2 CoreS3 SE (Andy has one), 2 Base DIN, 2 ENV III,
+2 RF433T transmitters, 1 RF433R receiver and 1 Grove hub.
+
 The finished thermostat only needs the transmitter. The receiver is for the radio test
-and for reading the existing thermostats' IDs, so the second floor may not need its own.
+and for reading the existing thermostats' IDs, so one receiver and one hub can be moved between the two.
 Without a receiver, the sensor still can't share Port A, because the transmitter occupies
 one of its two signal wires.
 
