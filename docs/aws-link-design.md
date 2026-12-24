@@ -43,7 +43,9 @@ Agreed by Andy on 24 December 2026:
 - One master switch turns the heating off on both floors, for the summer. After that it
   never comes on, and the system only monitors temperature.
 - There is no frost protection. Instead, if the heating is off and a room drops below
-  10 °C, both phones get a warning. For holidays, the heating stays on at a low temperature.
+  10 °C, both phones get a warning.
+- For holidays, Away holds one temperature on both floors, 15 °C unless changed, until a
+  chosen date and time.
 - Both phones are told if a temperature sensor fails or a thermostat stays offline, whether
   the heating is on or off.
 - When a temperature is overridden, both phones get a notification with a button to go back
@@ -65,6 +67,9 @@ Defaults chosen for details Andy hasn't specified:
 | App and thermostat both make a change | The most recent one wins, even if the thermostat was offline. |
 | Master switch is off | The thermostat shows "Heating off" and its temperature buttons do nothing. Only the app can switch the heating back on. |
 | Who is notified of an override | Both phones, including the one that set it. |
+| Temperature changed during Away | It lasts as long as usual, then Away resumes. |
+| Ending Away early | In the app only, on either phone. |
+| Away and notifications | No notification. Both apps show Away until it ends. |
 | Cold warning repeats | Once a day while the room stays cold. |
 | Cold warnings stop | At 10.5 °C, or when the heating is switched on. |
 | Fault messages | One each time: straight away for a failed sensor, or after 6 hours for an offline thermostat. |
@@ -159,7 +164,8 @@ same shadow would cause false conflicts.
       "dates": [
         ["2026-12-31", [["08:00", 200], ["17:00", 210], ["23:45", 160, "bed"]]]
       ],
-      "override": { "target": 210, "until": 1798221600, "setAt": 1798214400, "by": "app" }
+      "override": { "target": 210, "until": 1798221600, "setAt": 1798214400, "by": "app" },
+      "away": { "target": 150, "until": 0 }
     }
   }
 }
@@ -173,6 +179,7 @@ same shadow would cause false conflicts.
 | `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. `"bed"` marks a bedtime change, and a week needs at least one. |
 | `dates` | Up to seven replacement days, in date order. Each is a UK date and a list of entries like those in `week`. Empty if there are none. See [Changing one date](#changing-one-date). |
 | `override` | Hold `target` until `until`. `setAt` is when it was requested. `by` is `app` or `device`, so that the app can show where it was set. |
+| `away` | Hold `target` until `until`, underneath any override. 0 in `until` means not away. See [Away](#away). |
 
 - **Temperatures are whole tenths of a degree** (`205` is 20.5 °C). Decimals can be
   rounded differently on each side, and AWS would then report a difference that never clears.
@@ -185,7 +192,7 @@ same shadow would cause false conflicts.
   change of each day by default, and people can move the marker.
 - **`dates` is also an array,** so removing a date changes the array and the thermostat is told.
   Check early in the build that AWS keeps an empty array and reports it as a difference.
-- **An override is cancelled by setting `until` to 0, not by deleting it.** AWS leaves
+- **An override or Away is cancelled by setting `until` to 0, not by deleting it.** AWS leaves
   fields that exist only in `reported` out of the difference it sends, so the thermostat
   would not be told about a deletion.
 
@@ -221,7 +228,7 @@ shows a change as "sent" until `reported` matches `desired`, then as "active".
 ```
 
 - `humidity` is a whole percentage.
-- `source` is `schedule`, `override`, `fallback`, `off`, `waiting` (no settings yet) or `fault`.
+- `source` is `schedule`, `override`, `away`, `fallback`, `off`, `waiting` (no settings yet) or `fault`.
 - `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
   so the app must not claim that the boiler is on.
 - `cold` is 0 normally. It counts the cold warnings that are due, and is explained under
@@ -274,7 +281,7 @@ shortened example, with three readings missing in the middle:
 
 **Drawing the graph:** the past comes from `history`. The future target, in grey, is worked
 out by the app from `settings`: the weekly schedule, any replacement days, any active override,
-and the mode. It needs no extra data. The past target isn't recorded, so the graph can't show what the
+Away and the mode. It needs no extra data. The past target isn't recorded, so the graph can't show what the
 setting used to be.
 
 **Keeping more than 48 hours:** a shadow has room for about a week at most. Months of history
@@ -284,7 +291,7 @@ without changing the other shadows.
 ### Size
 
 The example settings above are well under 1 KB. A week with the maximum 70 entries plus
-seven full replacement days, held in both `desired` and `reported`, is about 4.6 KB. A full 48 hours of
+seven full replacement days, held in both `desired` and `reported`, is about 4.7 KB. A full 48 hours of
 history is about 2.1 KB. The [limit][quotas] is 8 KB per shadow.
 
 ## Keeping in step
@@ -349,6 +356,35 @@ confirms. If the date passes first, the change never happens.
 **With the master switch off:** replacement days are kept but do nothing. Any still in the
 future apply when the heating is switched back on.
 
+## Away
+
+Away holds one temperature on both floors until a chosen date and time. It starts straight
+away, and the app suggests 15 °C.
+
+The app writes `away` to both thermostats and cancels any running override in the same
+update. Both apps then show "Away until 3 January, 16:00" with the option to end it. As with
+the master switch, the app retries if one write fails, and shows any floor that hasn't
+confirmed.
+
+- **It has its own field, separate from `override`.** If someone turns a floor up during
+  Away, that floor holds the new temperature until bedtime and then goes back to Away. If Away
+  were an ordinary override, the change would replace it, and an empty house would go back to
+  its normal schedule.
+- **Order:** an override comes before Away, and Away comes before the weekly schedule and
+  replacement days. Those are kept, and apply again when Away ends.
+- **Buttons:** during Away, "Back to schedule" reads "Back to Away", on the thermostat and
+  in notifications.
+- **The graph** shows the Away temperature in grey until it ends. Dragging is turned off for
+  that period, because the schedule underneath isn't what is running.
+- **Ending:** each thermostat ends Away by itself at the chosen time, even without internet,
+  and the schedule resumes. The house starts warming up then, so the time should be
+  a little before people get home.
+- **An offline thermostat** that hasn't received Away carries on with its schedule. One that
+  has received it carries on with Away, and can't be told about an early end until it
+  reconnects.
+- **After a power cut** the fallback of 16 °C applies until the time is known, as usual.
+- **Master switch:** switching the heating off also ends Away.
+
 ## Changes made on the thermostat
 
 Buttons on the screen raise or lower the target in 0.5 °C steps, between 5 and 30 °C. This
@@ -393,7 +429,7 @@ normal override, dated from when the button was pressed. A restart before then l
 ## Master switch
 
 The app has one switch for the whole house. Switching it off sets `mode` to `off` for both
-thermostats and cancels any override. From then on neither thermostat calls for heat:
+thermostats and cancels any override or Away. From then on neither thermostat calls for heat:
 
 | Situation | Why it stays off |
 |---|---|
@@ -557,7 +593,8 @@ down this list and uses the first line that applies:
 3. No valid temperature reading: stop calling for heat and show a fault.
 4. Time unknown: hold the fallback temperature, or one just set on the screen.
 5. An override is active: hold its target.
-6. Otherwise: follow the schedule, using the replacement day if today has one.
+6. Away is active: hold the Away temperature.
+7. Otherwise: follow the schedule, using the replacement day if today has one.
 
 | Situation | What happens |
 |---|---|
@@ -681,7 +718,7 @@ Suggested order:
 4. Build the app.
 5. Take over one floor, then the other.
 
-Not covered yet: updating firmware over the internet, how Wi-Fi details are entered, the
+Not covered yet: starting Away on a future date, updating firmware over the internet, how Wi-Fi details are entered, the
 heating control method (such as how far the temperature may drift before switching), and
 history beyond 48 hours.
 
