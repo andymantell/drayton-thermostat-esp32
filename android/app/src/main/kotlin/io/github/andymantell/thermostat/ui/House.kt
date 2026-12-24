@@ -57,13 +57,13 @@ private fun DrawScope.furniture(parts: List<Ink>, x: Float, ground: Float, pen: 
 }
 
 private val Bed = listOf(
-    Ink("M0 0V-48M0 -10H80M80 0V-27", 3f),
+    Ink("M0 0V-43M0 -10H80M80 0V-27", 3f),
     Ink("M2 -10V-26H74Q80 -26 80 -18V-10Z", 2f, filled = true),
     Ink("M5 -27Q3 -39 15 -39H25Q34 -39 33 -27Z", 2f, filled = true),
     Ink("M38 -26Q35 -18 38 -10M46 -20H72M49 -15H70", 1.2f),
 )
-private val Lamp = listOf(Ink("M0 0V-56M-9 0H9", 2.2f))
-private val Shade = Ink("M-6 -74H6L12 -56H-12Z", 2.2f, filled = true)
+private val Lamp = listOf(Ink("M-9 0V-17M9 0V-17M-12 -17H12M0 -17V-26", 2.2f))
+private val Shade = Ink("M-5 -41H5L10 -26H-10Z", 2.2f, filled = true)
 private val Sofa = listOf(
     Ink("M6 -14V-36Q6 -43 13 -43H51Q58 -43 58 -36V-14", 2.2f, filled = true),
     Ink("M32 -42V-17M4 -5V0M60 -5V0", 1.5f),
@@ -150,7 +150,7 @@ fun Modifier.room(view: FloorView, now: Long, reading: Float): Modifier {
                     furniture(Bed, w - 178, ground, pen, paper)
                 } else {
                     val lit = isNight(now)
-                    val bulb = Offset(w - 176, ground - 62)
+                    val bulb = Offset(w - 176, ground - 33)
                     if (lit) drawCircle(Brush.radialGradient(listOf(LampLight, LampLight.copy(alpha = 0f)), bulb, 32f), 32f, bulb, alpha = 0.7f)
                     furniture(Lamp, w - 176, ground, pen, paper)
                     furniture(listOf(Shade), w - 176, ground, pen, if (lit) LampLight else paper)

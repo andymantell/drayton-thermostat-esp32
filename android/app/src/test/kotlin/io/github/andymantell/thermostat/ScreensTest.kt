@@ -154,7 +154,7 @@ class ScreensTest {
     fun `warmer holds a new temperature until bedtime`() {
         rule.onNodeWithContentDescription("Downstairs warmer").performClick()
         rule.onNodeWithContentDescription("Downstairs warmer").performClick()
-        rule.onNodeWithText("Set to 21.5°").assertExists()
+        rule.onNodeWithContentDescription("Current 18.6°, desired 21.5°", useUnmergedTree = true).assertExists()
         confirmed()
         val override = sent(Floor.Downstairs).override
         assertEquals(215, override.target)
@@ -409,7 +409,7 @@ class ScreensTest {
         rule.onNodeWithText("Upstairs is down to 9.6°", substring = true).assertExists()
         shoot("cold")
         play(Situation.TurnedUp)
-        rule.onNodeWithText("Set to 22° on thermostat").assertExists()
+        rule.onNodeWithText("Set on the thermostat").assertExists()
         shoot("turned-up")
     }
 
