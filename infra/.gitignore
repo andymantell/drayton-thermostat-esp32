@@ -1,0 +1,12 @@
+node_modules/
+cdk.out/
+cdk.context.json
+# Anything specific to one AWS account, person or device. This repository is public.
+outputs.json
+secrets/
+*.pem
+*.key
+*.crt
+.env*
+*service-account*.json
+*firebase*.json
