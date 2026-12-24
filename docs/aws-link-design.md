@@ -1,0 +1,304 @@
+# AWS link design
+
+How the Android app and the thermostats exchange settings and status through AWS IoT
+Core. This is a design only: nothing here is built or deployed, and nothing has been
+tested on real hardware.
+
+## Summary
+
+- Each thermostat (an M5Stack CoreS3 SE) opens one outgoing encrypted connection to AWS.
+  Nothing at home accepts connections from the internet.
+- The thermostat keeps its own copy of the weekly schedule and makes every heating
+  decision. AWS only passes on settings and status.
+- The app always sends the whole week, not patches. Short-term changes go in a separate
+  override that expires.
+- Settings and status are held in [AWS IoT Device Shadows][shadows], which are small JSON
+  documents that stay available while the thermostat is offline.
+- Estimated AWS cost is about $0.12 a month for two thermostats.
+
+```mermaid
+flowchart LR
+    app[Android app] -- "HTTPS, Cognito sign-in" --> shadow[(Device Shadows<br/>settings + status)]
+    esp[Thermostat] -- "outgoing MQTT over TLS,<br/>device certificate" --> shadow
+    esp -- 433 MHz --> scr[Drayton SCR receiver]
+    scr --> boiler[Boiler]
+```
+
+## Decisions needed from Andy
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | One thermostat per floor, or one central unit with remote sensors? | One per floor. It matches today's setup, and one failure affects one floor. It needs a second CoreS3 SE. |
+| 2 | Which temperature sensor? | Open. M5Stack's CoreS3 SE page lists no temperature sensor. An I2C sensor cannot share Port A with the radios as the test firmware wires them, so it needs other pins, such as those on the M5-Bus connector. |
+| 3 | What temperature should a thermostat hold when it doesn't know the time? | 16 °C. |
+| 4 | Who will use the app? | A separate login for each person, so that one can be removed without affecting the others. |
+| 5 | Is there an AWS account to use, and is London (`eu-west-2`) all right? | London. The account is needed before any deployment, not before writing the code. |
+
+The rest of this document assumes the recommended answers.
+
+One hardware test can also change the design: **what the SCR does when messages stop**.
+See [If the thermostat fails while heating](#if-the-thermostat-fails-while-heating).
+
+## Settings and status format
+
+Each thermostat is one AWS IoT "thing", named `upstairs` or `downstairs`, with two named
+shadows:
+
+| Shadow | Written by | Contains |
+|---|---|---|
+| `settings` | App (`desired`), thermostat (`reported`) | Mode, schedule, override, fallback temperature |
+| `status` | Thermostat (`reported`) | Temperature, whether it is calling for heat, faults |
+
+They are separate because every write raises a shadow's version number. The app uses that
+number to avoid overwriting someone else's change, and frequent status updates in the
+same shadow would cause false conflicts.
+
+### Settings
+
+```json
+{
+  "state": {
+    "desired": {
+      "schema": 1,
+      "mode": "auto",
+      "fallback": 160,
+      "week": [
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["22:30", 160]],
+        [["06:30", 200], ["08:30", 170], ["17:00", 205], ["23:00", 160]],
+        [["08:00", 200], ["23:00", 160]],
+        [["08:00", 200], ["22:30", 160]]
+      ],
+      "override": { "target": 210, "until": 1798221600, "setAt": 1798214400 }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schema` | Format number. A thermostat rejects a number it doesn't know. |
+| `mode` | `auto` follows the schedule. `off` only protects against frost, at 7 °C. |
+| `fallback` | Temperature to hold when the time is unknown. |
+| `week` | Seven days, Monday first. Each entry is a local start time and a temperature, in time order. A temperature runs until the next entry, across midnight if needed. Each day has 1 to 10 entries. |
+| `override` | Hold `target` until `until`. `setAt` is when it was requested. |
+
+- **Temperatures are whole tenths of a degree** (`205` is 20.5 °C). Decimals can be
+  rounded differently on each side, and AWS would then report a difference that never clears.
+- **Override times are UTC epoch seconds. Schedule times are UK local time.** The
+  thermostat applies GMT and BST itself, so 06:30 stays 06:30 when the clocks change.
+- **The week is one array on purpose.** AWS [replaces arrays whole][document] but merges
+  objects key by key. An array can't end up as a mix of two schedules.
+- **An override is cancelled by setting `until` to 0, not by deleting it.** AWS leaves
+  fields that exist only in `reported` out of the difference it sends, so the thermostat
+  would not be told about a deletion.
+
+The thermostat checks every field before using a document. Temperatures must be between
+5 and 30 °C. If anything is invalid it keeps its current settings and sets `error` in its
+status.
+
+### Confirming a change
+
+`reported` in the `settings` shadow holds exactly what the thermostat is running. The app
+shows a change as "sent" until `reported` matches `desired`, then as "active".
+
+### Status
+
+```json
+{
+  "state": {
+    "reported": {
+      "temp": 193,
+      "target": 205,
+      "source": "schedule",
+      "calling": true,
+      "error": "",
+      "uptime": 86400,
+      "rssi": -61,
+      "fw": "0.1.0"
+    }
+  }
+}
+```
+
+- `source` is `schedule`, `override`, `fallback`, `off` or `fault`.
+- `calling` means the thermostat is asking for heat. The Drayton radio link is one-way,
+  so the app must not claim that the boiler is on.
+- Status is sent every 5 minutes, and straight away when `target`, `source`, `calling` or
+  `error` changes.
+- "Last seen" comes from the timestamp that AWS puts on `uptime`, so it doesn't rely on
+  the thermostat's clock. The app shows the thermostat as offline after 15 minutes.
+
+AWS also describes a [connected flag][app-shadows] driven by a disconnect message. It
+needs an extra rule, and AWS warns that those messages can arrive out of order. "Last seen"
+is simpler and also catches a thermostat that is connected but stuck.
+
+### Size
+
+The example schedule above is well under 1 KB. A week with the maximum 70 entries, held
+in both `desired` and `reported`, is about 2.2 KB. The [limit][quotas] is 8 KB per shadow.
+
+## Keeping in step
+
+On every connection, the thermostat:
+
+1. Subscribes to its `settings` replies and change notices.
+2. Fetches the whole `settings` document.
+3. Checks it, saves it, applies it, and reports what it is now running.
+
+A change notice (`delta`) is only a prompt to repeat steps 2 and 3. It is not applied
+directly, so a lost or out-of-order notice does no harm. AWS does not guarantee the
+[order of these messages][shadows].
+
+It also fetches the document once a day. This is the daily full sync from the original
+idea, kept as a safety net.
+
+**Two people editing at once:** the app sends the version number that it last read. If
+the settings have changed since, AWS rejects the write with a [409 conflict][errors]. The
+app then reloads and asks the person to try again.
+
+**Changes on the thermostat's own screen:** a tap creates an override, never a schedule
+change. It works offline. When the connection returns, the override with the later
+`setAt` wins, and the thermostat writes the winner to both `desired` and `reported`.
+
+## Behaviour offline and after a restart
+
+The latest valid settings are saved in flash whenever they change. The thermostat works
+down this list and uses the first line that applies:
+
+1. No valid temperature reading: stop calling for heat and show a fault.
+2. Mode is `off`: protect against frost only.
+3. Time unknown, or no saved settings: hold the fallback temperature.
+4. An override is active: hold its target.
+5. Otherwise: follow the schedule.
+
+| Situation | What happens |
+|---|---|
+| Internet or AWS down | Heating carries on from the saved schedule, including any override already received. App changes wait in the shadow. |
+| Wi-Fi down | The same. The thermostat keeps retrying, with increasing gaps between attempts. |
+| Restart without losing power | Saved settings load. The ESP32-S3's internal clock [survives any reset except a power-on reset][time], so the schedule resumes at once. |
+| Power cut, internet back afterwards | The fallback temperature is held until the time arrives from the internet, then the schedule resumes. |
+| Power cut, internet still down | The fallback temperature is held until the internet returns. |
+| First start, never configured | The fallback temperature is held at a built-in 16 °C. |
+| Temperature sensor fails | No heat, with a fault on the screen and in the app. There is no frost protection until it is fixed. |
+
+**The clock:** the CoreS3 SE has a clock chip (BM8563), but its [documentation][cores3se]
+shows no battery and doesn't say whether the chip has backup power. Assume that it
+forgets the time in a power cut until this has been tested. The time must also be set
+before connecting to AWS, because checking AWS's certificate depends on it. A battery
+would only help in the "power cut, internet still down" row, so it can be added later.
+
+### If the thermostat fails while heating
+
+Each on or off message to the SCR is repeated every minute. If the thermostat dies while
+calling for heat, it can't send "off".
+
+The author of [drayton_controller][tul] reports that their SCR switches off when messages
+stop, but gives no time, and Drayton's guide doesn't mention it. **Measure this on
+Andy's own receivers before the system runs unattended.** The README in the [radio test pull request][fw]
+describes a test. If the SCR doesn't switch off by itself, the design needs an independent
+way to cut the call for heat.
+
+In either case, a hardware watchdog restarts the thermostat if its software hangs. It then
+sends the correct state as soon as it has a temperature reading, or "off" if it has none.
+
+## Signing in
+
+### Thermostats
+
+- Each has its own X.509 certificate and private key. A setup script creates the key on
+  the computer, requests the certificate from AWS, and loads both over USB.
+- It connects outwards using MQTT over TLS on [port 8883][protocols], with a 60-second
+  keep-alive.
+- Its policy uses the [thing name][thing-policy], so `upstairs` can only reach the shadows
+  of `upstairs`. The connection's client ID must match the thing name.
+- If one is lost or stolen, its certificate is deactivated in AWS. The other keeps working.
+- A person holding the device could read the key from flash. The ESP32-S3 can
+  [encrypt this storage][nvs] without full flash encryption, but that permanently uses one
+  of the chip's one-time key slots. Leave it until the firmware is stable.
+
+### App
+
+- People sign in with an Amazon Cognito user pool. Public sign-up is off, and Andy creates
+  the accounts.
+- A Cognito identity pool swaps that sign-in for temporary AWS credentials. Guest access
+  is off.
+- Those credentials can only read and update the four named shadows. They cannot
+  delete shadows, manage certificates or reach anything else in the account.
+- AWS says signed-in Cognito users need [two permissions][cognito-iot]: an IAM policy on
+  the identity pool's role, and an IoT policy attached to each user's identity. Its
+  [authorization table][iot-auth] lists only the IAM policy for plain HTTPS calls. Set up
+  both. The IoT policy is attached by a script that Andy runs after a person's first
+  sign-in, so the app never has permission to grant access.
+- People stay signed in for 30 days by default. [Cognito allows][refresh] up to 10 years.
+  Suggested setting: 1 year.
+
+The app uses plain HTTPS requests: read on opening, every 10 seconds while the screen is
+showing, and every 2 seconds for a short time after a change. Live updates would need MQTT
+over WebSockets in the app, which can be added later without changing the format.
+
+### Secrets
+
+This repository is public. Certificates, private keys and Wi-Fi details must never be
+committed. The setup script should write them only to a folder listed in `.gitignore`.
+
+## Cost
+
+London prices from [AWS's price list][prices], published 3 October 2026, before tax and
+ignoring any free tier:
+
+| Item | Monthly use, two thermostats | Price per million | Cost |
+|---|---|---|---|
+| Connection | 86,400 minutes | $0.096 | $0.01 |
+| Messages | about 60,000 | $1.20 | $0.07 |
+| Shadow operations | about 25,000 | $1.50 | $0.04 |
+| Cognito | a few users | [free up to 10,000 users][cognito-price] | $0.00 |
+| **Total** | | | **about $0.12** |
+
+Usage is an estimate: about 20,000 status updates, each counted as three messages in case
+AWS bills its replies, plus 5,000 shadow operations for the app. A billing alert at
+a few dollars would catch a fault such as a reconnection loop.
+
+## What gets built
+
+Suggested layout, each part in its own pull request:
+
+| Folder | Contents |
+|---|---|
+| `firmware/` | Thermostat firmware, growing from the radio test |
+| `infra/` | AWS CDK: things, policies, Cognito pools, app role, billing alert |
+| `android/` | Android app |
+
+Suggested order:
+
+1. Run the radio test, including the signal-loss measurement.
+2. Deploy `infra/`, then exchange settings and status with one CoreS3 SE that controls
+   nothing.
+3. Add the temperature sensor, schedule and offline behaviour, and compare its decisions
+   with the existing thermostat for a week.
+4. Build the app.
+5. Take over one floor, then the other.
+
+Not covered yet: updating firmware over the internet, how Wi-Fi details are entered, the
+heating control method (such as how far the temperature may drift before switching), and
+temperature history.
+
+[shadows]: https://docs.aws.amazon.com/iot/latest/developerguide/iot-device-shadows.html
+[document]: https://docs.aws.amazon.com/iot/latest/developerguide/device-shadow-document.html
+[app-shadows]: https://docs.aws.amazon.com/iot/latest/developerguide/device-shadow-comms-app.html
+[quotas]: https://docs.aws.amazon.com/general/latest/gr/iot-core.html
+[errors]: https://docs.aws.amazon.com/iot/latest/developerguide/device-shadow-error-messages.html
+[time]: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/system_time.html
+[cores3se]: https://docs.m5stack.com/en/core/CoreS3-SE
+[tul]: https://github.com/tul/drayton_controller
+[fw]: https://github.com/andymantell/drayton-thermostat-esp32/pull/1
+[protocols]: https://docs.aws.amazon.com/iot/latest/developerguide/protocols.html
+[thing-policy]: https://docs.aws.amazon.com/iot/latest/developerguide/thing-policy-variables.html
+[nvs]: https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/storage/nvs_encryption.html
+[cognito-iot]: https://docs.aws.amazon.com/iot/latest/developerguide/cognito-identities.html
+[iot-auth]: https://docs.aws.amazon.com/iot/latest/developerguide/iot-authorization.html
+[refresh]: https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html
+[prices]: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSIoT/current/eu-west-2/index.json
+[cognito-price]: https://aws.amazon.com/cognito/pricing
