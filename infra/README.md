@@ -3,7 +3,7 @@
 AWS CDK code for the link between the thermostats and the Android app, following the
 [design](../docs/aws-link-design.md). It is set up for the London region (`eu-west-2`).
 
-**It has never been deployed.** Nothing in this repository deploys it automatically either.
+**It has never been deployed.** GitHub can deploy it, but only when someone starts it by hand.
 The tests check the generated template and the function's logic, not a live AWS account.
 
 ## What it creates
@@ -29,29 +29,72 @@ npm test
 npm run synth   # writes the CloudFormation template to cdk.out/
 ```
 
-## Deploy it
+## Deploy it from GitHub
 
-These commands change your AWS account. They need AWS credentials on your computer.
+### Set up once
 
-1. Once per account and region, prepare it for CDK:
-
-   ```sh
-   npx cdk bootstrap aws://YOUR_ACCOUNT_ID/eu-west-2
-   ```
-
-2. Preview, then deploy:
+1. Sign in to the [AWS console](https://eu-west-2.console.aws.amazon.com/cloudshell/home?region=eu-west-2)
+   as an administrator, open CloudShell in the London region and run:
 
    ```sh
-   npx cdk diff
-   npx cdk deploy --parameters AlertEmail=you@example.com --outputs-file outputs.json
+   git clone https://github.com/andymantell/drayton-thermostat-esp32 /tmp/thermostat
+   /tmp/thermostat/infra/github/setup-aws.sh
    ```
 
-   Leave out `--parameters` for no billing alert. The alert covers the **whole AWS account**,
-   not only this project, and defaults to $5 a month. Add
-   `--parameters MonthlyBudgetUsd=20` to change that. AWS emails a link that must be clicked
-   before alerts are sent. Later deployments remember both values.
+   This prepares the account for CDK and creates a role that only the `main` branch of this
+   repository can use. It prints the role's name (ARN). It doesn't deploy the thermostat stack.
 
-3. Create a login for each person. This prints a password, once:
+2. In GitHub, under
+   [Settings > Secrets and variables > Actions](https://github.com/andymantell/drayton-thermostat-esp32/settings/secrets/actions),
+   add these repository secrets:
+
+   | Secret | Value |
+   |---|---|
+   | `AWS_ROLE_ARN` | The ARN that the script printed |
+   | `ALERT_EMAIL` | Optional. Where to send the [billing alert](#billing-alert) |
+
+No AWS key is stored in GitHub. Each run signs in with a token that lasts an hour. The ARN isn't
+a password, but it contains the account number, and a secret keeps that out of the public logs.
+
+The role can deploy anything CDK can, which by default is anything in the account. So anyone who
+can push to `main` can change the AWS account.
+
+### Each time
+
+Open [the AWS workflow](https://github.com/andymantell/drayton-thermostat-esp32/actions/workflows/infra.yml),
+press **Run workflow** and choose:
+
+- **preview** to see what would change, without changing it
+- **deploy** to change it
+
+Merging to `main` only runs the checks. The logs are public, so they leave out the stack's
+outputs. Those are in the AWS console under CloudFormation > Thermostat > Outputs.
+
+### Billing alert
+
+The alert covers the **whole AWS account**, not only this project, and defaults to $5 a month.
+AWS emails a link that must be clicked before alerts are sent. Later deployments remember the
+address, even if the secret is removed.
+
+## Deploy it from a computer
+
+This needs AWS credentials on the computer, and an account prepared with `setup-aws.sh` or
+`npx cdk bootstrap`.
+
+```sh
+npx cdk diff
+npx cdk deploy --parameters AlertEmail=you@example.com --outputs-file outputs.json
+```
+
+Leave out `--parameters` for no billing alert. Add `--parameters MonthlyBudgetUsd=20` to change
+the limit.
+
+## After the first deployment
+
+These print passwords or handle private keys, so they aren't in the GitHub workflow. Run them
+in CloudShell or on a computer, in `infra/` after `npm ci`.
+
+1. Create a login for each person. This prints a password, once:
 
    ```sh
    npm run add-person -- someone@example.com
@@ -60,7 +103,7 @@ These commands change your AWS account. They need AWS credentials on your comput
    Running it again for the same person gives them a new password.
    `npm run remove-person -- someone@example.com` deletes the login and its phones.
 
-4. Make the key pair that signs notifications. Until then everything else works and the
+2. Make the key pair that signs notifications. Until then everything else works and the
    function logs what it would have sent.
 
    ```sh
@@ -71,7 +114,7 @@ These commands change your AWS account. They need AWS credentials on your comput
    printed, for the app. Running it again prints the same public key. `--replace` makes a new
    pair, and then phones get no notifications until the app has the new public key.
 
-5. Create each thermostat's certificate:
+3. Create each thermostat's certificate:
 
    ```sh
    npm run setup-thermostat -- upstairs
@@ -90,7 +133,7 @@ still has it, so remove those first.
 
 ## Values for the app
 
-`outputs.json` contains these under `Thermostat`. They identify the account but give no access
+The stack's outputs contain these. They identify the account but give no access
 by themselves. Keep them out of the repository all the same.
 
 | Output | Use |

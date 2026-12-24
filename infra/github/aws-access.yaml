@@ -1,0 +1,61 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Lets GitHub Actions deploy the thermostat stack. See infra/README.md.
+
+Parameters:
+  CreateProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: An account can only have one GitHub provider. Use false if it already has one.
+
+Conditions:
+  NeedsProvider: !Equals [!Ref CreateProvider, 'true']
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Condition: NeedsProvider
+    # Other projects may come to rely on it.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Used by GitHub Actions to deploy the thermostat stack
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated: !If
+                - NeedsProvider
+                - !Ref GitHub
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Only the main branch of this repository. The numbers are GitHub's permanent IDs
+                # for the owner and the repository, which it adds for repositories made since
+                # July 2026. A fork or a new repository with the same name doesn't match.
+                token.actions.githubusercontent.com:sub: repo:andymantell@134642/drayton-thermostat-esp32@1509803132:ref:refs/heads/main
+      Policies:
+        - PolicyName: UseCdkRoles
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-deploy-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-file-publishing-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-lookup-role-${AWS::AccountId}-${AWS::Region}
+
+Outputs:
+  RoleArn:
+    Description: Value for the AWS_ROLE_ARN secret in GitHub
+    Value: !GetAtt DeployRole.Arn
